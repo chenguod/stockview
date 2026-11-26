@@ -1,0 +1,286 @@
+package com.bigfish.stockview.smoke
+
+import com.bigfish.stockview.core.Candle
+import com.bigfish.stockview.core.Eastmoney
+import com.bigfish.stockview.core.Format
+import com.bigfish.stockview.core.HengshengLocal
+import com.bigfish.stockview.core.Quote
+import com.bigfish.stockview.core.QuoteSource
+import com.bigfish.stockview.core.SearchHit
+import com.bigfish.stockview.core.StockSymbol
+import com.bigfish.stockview.core.Tencent
+import com.bigfish.stockview.core.TrendPoint
+import com.bigfish.stockview.ui.StockTableModel
+import java.util.Locale
+
+/**
+ * 冒烟测试：直接用插件编译出来的类去打真实行情接口，验证三个数据源。
+ * 不依赖 IntelliJ 平台，可在普通 JVM 上跑。
+ */
+private var failures = 0
+private var skipped = 0
+
+fun main() {
+    Locale.setDefault(Locale.ROOT)
+
+    println("=== 1. 符号规范化 ===")
+    checkParse("600519", "600519.SH")
+    checkParse("sh600519", "600519.SH")
+    checkParse("600519.SH", "600519.SH")
+    checkParse("SH.600519", "600519.SH")
+    checkParse("000001", "000001.SZ")
+    checkParse("300750", "300750.SZ")
+    checkParse("920002", "920002.BJ")
+    checkParse("430047", "430047.BJ")
+    checkParse("00700", "00700.HK")
+    checkParse("hk00700", "00700.HK")
+    checkParse("0700", "00700.HK")
+    checkParse("腾讯控股", null)
+
+    println()
+    println("=== 2. 东方财富（主源）===")
+    runSection("东财") {
+        val symbols = listOf("600519", "000001", "00700", "920002").mapNotNull { StockSymbol.parse(it) }
+        val quotes = Eastmoney.quotes(symbols)
+        check("东财行情条数 >= 3", quotes.size >= 3)
+        quotes.values.forEach { q -> printQuote(q) }
+        check("茅台有行情", quotes["600519.SH"] != null)
+        check("腾讯港股有行情", quotes["00700.HK"] != null)
+        val lag = quotes["00700.HK"]?.let { System.currentTimeMillis() / 1000 - it.updateTime }
+        if (lag != null) println("  港股行情时间戳滞后 $lag 秒")
+    }
+
+    println()
+    println("=== 3. 腾讯财经（备用源）===")
+    runSection("腾讯") {
+        val symbols = listOf("600519", "000001", "00700").mapNotNull { StockSymbol.parse(it) }
+        val quotes = Tencent.quotes(symbols)
+        check("腾讯行情条数 >= 2", quotes.size >= 2)
+        quotes.values.forEach { q -> printQuote(q) }
+        check("腾讯能取到茅台", quotes["600519.SH"] != null)
+        check("腾讯能取到港股腾讯", quotes["00700.HK"] != null)
+
+        val candles = Tencent.kline(StockSymbol.parse("600519")!!, klt = 101, fq = 1, limit = 30)
+        check("腾讯日K 根数 = 30", candles.size == 30)
+        candles.lastOrNull()?.let { c: Candle ->
+            println("  日K末根 ${c.date} 开=${c.open} 收=${c.close} 高=${c.high} 低=${c.low}")
+            check("腾讯K线价格合理", c.close > 0 && c.high >= c.low)
+        }
+
+        val trends = Tencent.trends(StockSymbol.parse("600519")!!)
+        check("腾讯分时点数 > 0", trends.isNotEmpty())
+        trends.lastOrNull()?.let { p: TrendPoint ->
+            println("  分时末点 ${p.time} 价=${p.price} 均价=${p.avgPrice}")
+            check("腾讯分时时间格式正确", p.time.matches(Regex("\\d{2}:\\d{2}")))
+            check("腾讯均价 > 0", p.avgPrice > 0)
+        }
+
+        val hits = Tencent.search("茅台", 10)
+        check("腾讯搜索能定位茅台", hits.any { it.symbol.canonical == "600519.SH" })
+        hits.take(3).forEach { h: SearchHit ->
+            println("  搜索命中 ${h.symbol.canonical} ${h.name} 拼音=${h.pinyin}")
+        }
+    }
+
+    println()
+    println("=== 4. 恒生（本机连接器，沪深 A 股）===")
+    runSection("恒生") {
+        val quote = HengshengLocal.quotes(listOf(StockSymbol.parse("600519")!!))["600519.SH"]
+        if (quote == null) {
+            println("  [SKIP] 恒生连接器本轮无返回（连接器目录请求抖动 / 宿主未运行），跳过恒生断言")
+            skipped++
+        } else {
+            printQuote(quote)
+            check("恒生价格 > 0", quote.price > 0)
+            check("恒生来源标记正确", quote.source == QuoteSource.HENGSHENG_LOCAL)
+            check("恒生成交量单位是手", quote.volumeUnit == "手")
+        }
+    }
+
+    println()
+    println("=== 5. 搜索链路（快源 / 代码直查 / 无效代码）===")
+    runSection("搜索") {
+        val byName = Tencent.search("超声电子", 10)
+        check("腾讯中文名搜到超声电子", byName.any { it.symbol.canonical == "000823.SZ" })
+        println("  腾讯中文名命中: ${byName.take(2).joinToString { it.symbol.canonical + " " + it.name }}")
+
+        val byPinyin = Tencent.search("csdz", 10)
+        check("腾讯拼音首字母搜到超声电子", byPinyin.any { it.symbol.canonical == "000823.SZ" })
+
+        val byCode = Tencent.search("000823", 10)
+        check("腾讯代码搜到超声电子", byCode.any { it.symbol.canonical == "000823.SZ" })
+
+        val invalid = Tencent.search("603460", 10)
+        check("无效代码 603460 搜不到（该代码确实不存在）", invalid.isEmpty())
+
+        // 代码直查：绕开搜索索引，直接打行情库
+        val direct = Tencent.lookupByCode(StockSymbol.parse("600519")!!)
+        check("代码直查能取到茅台名称", direct != null && direct.name.contains("茅台"))
+        println("  代码直查 600519 -> ${direct?.name} / ${direct?.price}")
+
+        val invalidDirect = Tencent.lookupByCode(StockSymbol.parse("603460")!!)
+        check("代码直查确认 603460 无效", invalidDirect == null)
+
+        val hkDirect = Tencent.lookupByCode(StockSymbol.parse("00700")!!)
+        check("代码直查能取到港股腾讯", hkDirect != null && hkDirect.name.contains("腾讯"))
+        println("  代码直查 00700 -> ${hkDirect?.name} / ${hkDirect?.price}")
+    }
+
+    println()
+    println("=== 6. 跨源交叉验证（同一时刻的价格应当一致）===")
+    runSection("交叉验证") {
+        val symbol = StockSymbol.parse("600519")!!
+        val em = Eastmoney.quotes(listOf(symbol))[symbol.canonical]
+        val tx = Tencent.quotes(listOf(symbol))[symbol.canonical]
+        if (em == null || tx == null) {
+            println("  [SKIP] 至少一个公网源本轮无数据")
+            skipped++
+        } else {
+            val diff = kotlin.math.abs(em.price - tx.price)
+            val pct = diff / em.price * 100
+            println("  东财 ${em.price} / 腾讯 ${tx.price} / 偏差 ${"%.3f".format(pct)}%")
+            check("东财与腾讯价格偏差 < 0.5%", pct < 0.5)
+        }
+    }
+
+    println()
+    println("=== 7. 表格渲染器：红涨绿跌（无头 Swing 回归测试）===")
+    runSection("渲染器") {
+        val model = StockTableModel()
+        val up = StockSymbol.parse("600519")!!
+        val down = StockSymbol.parse("000001")!!
+        val quotes = mapOf(
+            up.canonical to Quote(
+                symbol = up, name = "贵州茅台", price = 100.0, changeAmount = 5.0, changePercent = 5.0,
+                open = 95.0, high = 101.0, low = 94.0, prevClose = 95.0, volume = 534811L, amount = 187914254.0,
+                turnoverRate = 1.0, volumeRatio = 1.0, pe = 20.0, pb = 6.0,
+                totalCap = 1e12, floatCap = 1e12, updateTime = 0L, source = QuoteSource.EASTMONEY,
+            ),
+            down.canonical to Quote(
+                symbol = down, name = "平安银行", price = 10.0, changeAmount = -0.5, changePercent = -1.0,
+                open = 10.2, high = 10.3, low = 9.9, prevClose = 10.5, volume = 16056879L, amount = 1539205408.0,
+                turnoverRate = 0.5, volumeRatio = 0.9, pe = 4.0, pb = 0.5,
+                totalCap = 2e11, floatCap = 2e11, updateTime = 0L, source = QuoteSource.EASTMONEY,
+            ),
+        )
+        model.setData(listOf(up, down), quotes)
+        // 必须用插件真正使用的 JBTable，并且走 JTable 真实的「取渲染器」路径，
+        // 否则测的是渲染器本身，而不是表格到底有没有用它。
+        val table = com.intellij.ui.table.JBTable(model)
+        com.bigfish.stockview.ui.QuoteCellRenderer.install(table, model)
+        val quoteRenderer = com.bigfish.stockview.ui.QuoteCellRenderer(model)
+
+        fun render(row: Int, col: Int, selected: Boolean): java.awt.Component {
+            val cellRenderer = table.getCellRenderer(row, col)
+            return cellRenderer.getTableCellRendererComponent(
+                table, model.getValueAt(row, col), selected, false, row, col
+            )
+        }
+
+        val upPrice = render(0, StockTableModel.COL_PRICE, false)
+        check("上涨行染成红色", upPrice.foreground == quoteRenderer.upColor)
+        val downPrice = render(1, StockTableModel.COL_PRICE, false)
+        check("下跌行染成绿色", downPrice.foreground == quoteRenderer.downColor)
+
+        val upPct = render(0, StockTableModel.COL_CHANGE_PERCENT, false)
+        check("涨跌幅列也上色", upPct.foreground == quoteRenderer.upColor)
+        val upAmount = render(0, StockTableModel.COL_CHANGE_AMOUNT, false)
+        check("涨跌额列也上色", upAmount.foreground == quoteRenderer.upColor)
+
+        val vol = render(0, StockTableModel.COL_VOLUME, false)
+        check("成交量列不上色", vol.foreground == table.foreground)
+
+        val selected = render(0, StockTableModel.COL_PRICE, true)
+        check("选中行不上色（用选中前景色）", selected.foreground == table.selectionForeground)
+        val afterSelected = render(1, StockTableModel.COL_PRICE, false)
+        check("选中行之后不会串色", afterSelected.foreground == quoteRenderer.downColor)
+
+        // 注意：渲染器复用同一个 JLabel 实例，文本 / tooltip 必须渲染后立刻取，
+        // 否则拿到的是后面那次渲染的值。
+        val priceComp = render(0, StockTableModel.COL_PRICE, false) as javax.swing.JLabel
+        val priceText = priceComp.text
+        val priceTip = priceComp.toolTipText
+        check("价格列按格式显示", priceText == "100.00")
+        check("价格列带 tooltip", priceTip != null && priceTip.contains("贵州茅台"))
+
+        // 逐列打印渲染结果，确认到底哪些列走了自定义渲染器
+        println("  --- 逐列渲染结果（JBTable）---")
+        val texts = HashMap<Int, String>()
+        for (col in 0 until StockTableModel.COLUMNS.size) {
+            val comp = render(0, col, false)
+            val label = comp as? javax.swing.JLabel
+            texts[col] = label?.text ?: "(非JLabel)"
+            println(
+                "    [%-6s] class=%-8s text=%-16s fg=%s".format(
+                    StockTableModel.COLUMNS[col].title,
+                    model.getColumnClass(col).simpleName,
+                    texts[col],
+                    comp.foreground?.let { "%06X".format(it.rgb and 0xFFFFFF) } ?: "-",
+                )
+            )
+        }
+        println("  -------------------")
+
+        // 成交量以万手、成交额以亿为单位（用户明确要求）
+        check("成交量以万手显示", texts[StockTableModel.COL_VOLUME] == "53.48万手")
+        check("成交额以亿显示", texts[StockTableModel.COL_AMOUNT] == "1.88亿")
+        check("不足 1 亿的成交额回落成万", Format.amount(5_000_000.0) == "500.00万")
+        check("极小成交额显示原值", Format.amount(3_800.0) == "3800")
+    }
+
+    println()
+    if (failures == 0) {
+        println("==== 全部通过（跳过 $skipped 项）====")
+    } else {
+        println("==== 失败 $failures 项 ====")
+        kotlin.system.exitProcess(1)
+    }
+}
+
+private fun printQuote(q: Quote) {
+    println(
+        "  %-12s %-8s 价=%-10s 涨跌=%-10s 涨跌幅=%-9s 量=%-12s 额=%-10s PE=%-8s 时间=%-9s 源=%s".format(
+            q.symbol.canonical, q.name,
+            Format.price(q.price), Format.signed(q.changeAmount), Format.percent(q.changePercent),
+            Format.volume(q.volume, q.volumeUnit), Format.amount(q.amount),
+            q.pe?.let { String.format("%.2f", it) } ?: "--",
+            Format.time(q.updateTime), q.source.label,
+        )
+    )
+}
+
+private fun checkParse(input: String, expected: String?) {
+    val actual = StockSymbol.parse(input)?.canonical
+    val ok = if (expected == null) actual == null else expected == actual
+    report("解析 $input -> $actual" + if (expected == null) "" else " (期望 $expected)", ok)
+}
+
+private fun check(label: String, condition: Boolean) = report(label, condition)
+
+private fun report(label: String, ok: Boolean) {
+    if (!ok) failures++
+    println(if (ok) "  [OK]   $label" else "  [FAIL] $label")
+}
+
+/** 单段失败不应该中断整轮测试——公网接口偶发断连是已知现象。 */
+private fun runSection(name: String, block: () -> Unit) {
+    try {
+        block()
+    } catch (e: Exception) {
+        var cause: Throwable? = e
+        val chain = StringBuilder()
+        while (cause != null) {
+            chain.append(cause.javaClass.simpleName).append(": ").append(cause.message)
+            cause = cause.cause
+            if (cause != null) chain.append(" <- ")
+        }
+        val text = chain.toString()
+        // 东财按 IP 限流是环境问题，不是代码缺陷：判为降级跳过
+        if (text.contains("push2.eastmoney.com") || text.contains("push2his.eastmoney.com")) {
+            println("  [SKIP] $name 源当前被限流（本机 IP 被东财断连），本段降级跳过")
+            skipped++
+        } else {
+            report("$name 段因异常中断：$chain", false)
+        }
+    }
+}

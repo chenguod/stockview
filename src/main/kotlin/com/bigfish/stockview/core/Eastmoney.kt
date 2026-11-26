@@ -1,0 +1,172 @@
+package com.bigfish.stockview.core
+
+import java.net.URLEncoder
+
+/**
+ * 东方财富行情接口封装。
+ *
+ * 选它的原因（2026-11-26 本机实测）：
+ *  - A股 / 港股 / 北交所一次批量返回，港股是**实时**（分时数据点与本机时钟一致）；
+ *  - 免 key、免登录，纯公网 GET；
+ *  - 自带日K / 分时 / 搜索。
+ *
+ * 已知坑：
+ *  - 必须带 `ut` 常量参数，否则服务端直接断开连接；
+ *  - 该域名偶发「连接被意外关闭」，调用层必须重试；
+ *  - 缺失数值用字符串 "-" 表示，不能当 0。
+ */
+object Eastmoney : MarketDataProvider {
+
+    override val source: QuoteSource = QuoteSource.EASTMONEY
+
+    const val UT = "fa5fd1943c7b386f172d6893dbfba10b"
+    private const val SEARCH_TOKEN = "D43BF722C8E33BDC906FB84D85E326E8"
+
+    private const val PUSH2 = "https://push2.eastmoney.com/api/qt/ulist.np/get"
+    private const val PUSH2_HIS = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+    private const val TRENDS2 = "https://push2his.eastmoney.com/api/qt/stock/trends2/get"
+    private const val SUGGEST = "https://searchapi.eastmoney.com/api/suggest/get"
+
+    private const val QUOTE_FIELDS =
+        "f1,f2,f3,f4,f5,f6,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f20,f21,f23,f114,f115,f124"
+
+    private const val KLINE_FIELDS1 = "f1,f2,f3,f4,f5,f6"
+    private const val KLINE_FIELDS2 = "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"
+
+    private const val REFERER = "https://quote.eastmoney.com/"
+
+    /** 批量行情，一次最多 60 个 secid。 */
+    override fun quotes(symbols: List<StockSymbol>): Map<String, Quote> {
+        if (symbols.isEmpty()) return emptyMap()
+        val result = HashMap<String, Quote>()
+        symbols.distinctBy { it.emSecId }.chunked(60).forEach { chunk ->
+            val secids = chunk.joinToString(",") { it.emSecId }
+            val url = "$PUSH2?ut=$UT&fltt=2&invt=2&fields=$QUOTE_FIELDS&secids=$secids"
+            val json = JsonValue.parse(Http.get(url, referer = REFERER))
+            val diff = json["data"]?.get("diff")
+            val list = when (diff) {
+                is JsonValue.Arr -> diff.items
+                is JsonValue.Obj -> listOf(diff)
+                else -> emptyList()
+            }
+            list.forEach itemLoop@{ item ->
+                val quote = parseQuote(item) ?: return@itemLoop
+                result[quote.symbol.canonical] = quote
+            }
+        }
+        return result
+    }
+
+    /**
+     * 按代码精确反查（行情库直查，绕开搜索索引）。
+     * 东财的批量行情接口会带上名称 f14，新代码也能查到。
+     */
+    fun lookupByCode(symbol: StockSymbol): Quote? = quotes(listOf(symbol))[symbol.canonical]
+
+    private fun parseQuote(item: JsonValue): Quote? {
+        val code = item["f12"]?.asString() ?: return null
+        val emMarket = item["f13"]?.asInt() ?: return null
+        val market = MarketKind.byEmMarket(emMarket, code)
+        val symbol = StockSymbol(code, market)
+        val price = item["f2"]?.numOrNull() ?: return null
+        return Quote(
+            symbol = symbol,
+            name = item["f14"]?.asString() ?: code,
+            price = price,
+            changeAmount = item["f4"]?.numOrNull() ?: 0.0,
+            changePercent = item["f3"]?.numOrNull() ?: 0.0,
+            open = item["f17"]?.numOrNull() ?: 0.0,
+            high = item["f15"]?.numOrNull() ?: 0.0,
+            low = item["f16"]?.numOrNull() ?: 0.0,
+            prevClose = item["f18"]?.numOrNull() ?: 0.0,
+            volume = item["f5"]?.asLong() ?: 0L,
+            amount = item["f6"]?.numOrNull() ?: 0.0,
+            turnoverRate = item["f8"]?.numOrNull(),
+            volumeRatio = item["f10"]?.numOrNull(),
+            pe = item["f9"]?.numOrNull(),
+            pb = item["f23"]?.numOrNull(),
+            totalCap = item["f20"]?.numOrNull(),
+            floatCap = item["f21"]?.numOrNull(),
+            updateTime = item["f124"]?.asLong() ?: 0L,
+            source = QuoteSource.EASTMONEY,
+        )
+    }
+
+    /**
+     * K 线。
+     *
+     * @param klt 5/15/30/60 分钟，101 日，102 周，103 月
+     * @param fqt 0 不复权，1 前复权，2 后复权
+     */
+    override fun kline(symbol: StockSymbol, klt: Int, fq: Int, limit: Int): List<Candle> {
+        val url = "$PUSH2_HIS?secid=${symbol.emSecId}&ut=$UT&klt=$klt&fqt=$fq&lmt=$limit" +
+            "&end=20500101&fields1=$KLINE_FIELDS1&fields2=$KLINE_FIELDS2"
+        val json = JsonValue.parse(Http.get(url, referer = REFERER))
+        val klines = json["data"]?.get("klines")?.asArr() ?: return emptyList()
+        return klines.mapNotNull { line ->
+            val parts = line.asString()?.split(",") ?: return@mapNotNull null
+            if (parts.size < 11) return@mapNotNull null
+            Candle(
+                date = parts[0],
+                open = parts[1].toDoubleOrNull() ?: 0.0,
+                close = parts[2].toDoubleOrNull() ?: 0.0,
+                high = parts[3].toDoubleOrNull() ?: 0.0,
+                low = parts[4].toDoubleOrNull() ?: 0.0,
+                volume = parts[5].toDoubleOrNull() ?: 0.0,
+                amount = parts[6].toDoubleOrNull() ?: 0.0,
+                amplitude = parts[7].toDoubleOrNull() ?: 0.0,
+                changePercent = parts[8].toDoubleOrNull() ?: 0.0,
+                changeAmount = parts[9].toDoubleOrNull() ?: 0.0,
+                turnoverRate = parts[10].toDoubleOrNull(),
+            )
+        }
+    }
+
+    /** 当日分时。 */
+    override fun trends(symbol: StockSymbol): List<TrendPoint> {
+        val url = "$TRENDS2?secid=${symbol.emSecId}&ut=$UT&fields1=f1,f2,f3,f4,f5,f6,f7,f8" +
+            "&fields2=f51,f52,f53,f54,f55,f56,f57,f58&iscr=0&ndays=1"
+        val json = JsonValue.parse(Http.get(url, referer = REFERER))
+        val trends = json["data"]?.get("trends")?.asArr() ?: return emptyList()
+        return trends.mapNotNull { line ->
+            val parts = line.asString()?.split(",") ?: return@mapNotNull null
+            if (parts.size < 8) return@mapNotNull null
+            TrendPoint(
+                time = parts[0].substringAfter(' '),
+                price = parts[1].toDoubleOrNull() ?: 0.0,
+                avgPrice = parts[7].toDoubleOrNull() ?: 0.0,
+                volume = parts[5].toDoubleOrNull() ?: 0.0,
+                amount = parts[6].toDoubleOrNull() ?: 0.0,
+            )
+        }
+    }
+
+    /** 关键词搜索（代码 / 名称 / 拼音首字母）。 */
+    override fun search(query: String, limit: Int): List<SearchHit> {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val url = "$SUGGEST?input=$q&type=14&token=$SEARCH_TOKEN&count=$limit"
+        val json = JsonValue.parse(Http.get(url, referer = REFERER))
+        val data = json["QuotationCodeTable"]?.get("Data")?.asArr() ?: return emptyList()
+        return data.mapNotNull { item ->
+            val code = item["Code"]?.asString() ?: return@mapNotNull null
+            val mktNum = item["MktNum"]?.asInt() ?: return@mapNotNull null
+            val classify = item["Classify"]?.asString() ?: ""
+            if (classify.contains("US") || classify.contains("Fund") || classify.contains("Index")) {
+                return@mapNotNull null
+            }
+            val market = when (mktNum) {
+                116 -> MarketKind.HK
+                1 -> MarketKind.SH
+                else -> if (isBeijing(code)) MarketKind.BJ else MarketKind.SZ
+            }
+            val normalized = if (market == MarketKind.HK) code.padStart(5, '0') else code.padStart(6, '0')
+            SearchHit(
+                symbol = StockSymbol(normalized, market),
+                name = item["Name"]?.asString() ?: code,
+                pinyin = item["PinYin"]?.asString() ?: "",
+                typeName = item["SecurityTypeName"]?.asString() ?: "",
+                marketLabel = market.label,
+            )
+        }
+    }
+}
