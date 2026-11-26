@@ -1,19 +1,23 @@
 # StockView —— IntelliJ IDEA 股票行情插件
 
+[![build](https://github.com/chenguod/stockview/actions/workflows/build.yml/badge.svg)](https://github.com/chenguod/stockview/actions/workflows/build.yml)
+[![license](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![release](https://img.shields.io/github/v/release/chenguod/stockview?label=release)](https://github.com/chenguod/stockview/releases)
+
 在 IDE 里盯盘：**A 股 / 港股 / 北交所实时行情，秒级刷新**。形态参考 JetBrains Marketplace 上的
 [Stocker](https://plugins.jetbrains.com/plugin/12757-stocker)，但数据源换成了实时性更好的公开通道，
 并补上了 Stocker 没有的状态栏行情条和 K 线图。
 
 ## 安装
 
-**方式一：JetBrains Marketplace**
+**方式一：直接下 Release**
+
+1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载 `stockview-1.0.0.zip`
+2. IDEA → `Settings` → `Plugins` → ⚙ → `Install Plugin from Disk…` → 选 zip → 重启 IDE
+
+**方式二：JetBrains Marketplace**
 
 IDEA → `Settings` → `Plugins` → 搜 `StockView` → `Install` → 重启 IDE。
-
-**方式二：GitHub Releases 手动装**
-
-1. 打开仓库的 `Releases` 页，下载 `stockview-1.0.0.zip`
-2. IDEA → `Settings` → `Plugins` → ⚙ → `Install Plugin from Disk…` → 选 zip → 重启 IDE
 
 **要求**：IntelliJ IDEA 2022.3 及以上（Community / Ultimate 均可），JDK 17。
 
