@@ -1,0 +1,191 @@
+# StockView —— IntelliJ IDEA 股票行情插件
+
+在 IDE 里盯盘：**A 股 / 港股 / 北交所实时行情，秒级刷新**。形态参考 JetBrains Marketplace 上的
+[Stocker](https://plugins.jetbrains.com/plugin/12757-stocker)，但数据源换成了实时性更好的公开通道，
+并补上了 Stocker 没有的状态栏行情条和 K 线图。
+
+## 安装
+
+**方式一：JetBrains Marketplace**
+
+IDEA → `Settings` → `Plugins` → 搜 `StockView` → `Install` → 重启 IDE。
+
+**方式二：GitHub Releases 手动装**
+
+1. 打开仓库的 `Releases` 页，下载 `stockview-1.0.0.zip`
+2. IDEA → `Settings` → `Plugins` → ⚙ → `Install Plugin from Disk…` → 选 zip → 重启 IDE
+
+**要求**：IntelliJ IDEA 2022.3 及以上（Community / Ultimate 均可），JDK 17。
+
+## 功能
+
+| 模块 | 说明 |
+| --- | --- |
+| 工具窗口 | 自选股表格：最新价、涨跌幅、涨跌额、成交量额、换手率、市盈率；列可排序，**红涨绿跌**，成交量以**万手**、成交额以**亿**显示 |
+| 状态栏行情条 | 不打开窗口也能看到价格与涨跌幅（可配置显示第一只 / 前三只 / 关闭） |
+| 搜索添加 | 支持代码、中文名称、拼音首字母（`600519` / `茅台` / `gzmt` / `00700`） || 日 K 图 | 自绘蜡烛图 + MA5/MA10/MA20 + 成交量，支持不复权 / 前复权 / 后复权 |
+| 分时图 | 自绘价格线 + 均价线 + 成交量，昨收为中轴对称 |
+| 设置页 | 工具 → 设置 → StockView：盘中/休市刷新间隔、日K 根数、状态栏模式 |
+
+## 数据源：三个，各司其职
+
+| 源 | 覆盖 | 实时性 | 角色 | 触发方式 |
+|---|---|---|---|---|
+| **东方财富** | A股 / 港股 / 北交所 | A股实时、**港股实时** | 主源，秒级轮询 | 每 1–30 秒 |
+| **腾讯财经** | A股 / 港股 | A股实时，港股延迟 15~25 分钟 | 兜底源 | 东财失败时自动接管 |
+| **恒生（本机连接器）** | **仅沪深 A股** | 实时，且带 `asOf` / `isFinal` / `quality` 标注 | 详情层权威快照 | 点开标的时后台取 |
+
+### 为什么是三源
+
+2026-11-26 实测：东财对同一 IP 连续高频请求会**直接断开连接**（`push2` / `push2his` 全系失效，
+本地 6 次探针只有 1 次通）。单数据源的插件会整屏黑掉，所以必须有独立域名的兜底源。
+腾讯在同一个网络环境下始终可用 —— 它就是这条命脉。
+
+### 恒生通道
+
+链路：插件 → `mcode-tools connector call connector__hengsheng_market__*`（子进程）
+→ 本机 MiniMax Code 桌面端（named pipe 鉴权代理）→ 恒生。
+
+实测：单次调用约 **3 秒**（CLI 启动 + 连接器目录请求 + 调用），字段与东财**逐位一致**
+（茅台 1469 / 量 3,240,000 股 / 额 47.48 亿）。因此它**不参与轮询**，只做详情层校准：
+
+- 点开标的 → 公网源秒级出图 → 恒生数据到了再替换（不阻塞任何操作）；
+- 恒生只覆盖沪深 A股，港股仍走东财；
+- 需要 **MiniMax Code 桌面端在运行**，宿主不可用时 2 分钟内自动跳过；
+- 连接器目录请求经常 `ECONNRESET`，调用层做了 3 次退避重试。
+
+### 搜索链路
+
+点「搜索添加」后：
+
+1. **快源并行**（东财 + 腾讯，3.5 秒预算）—— 东财被限流时直接跳过，不白等 20 秒；
+2. 没命中就**按代码直查行情库**（`qt.gtimg.cn` / `push2`）—— 搜索索引对新代码会滞后，行情库不会；
+3. 还没命中再用恒生连接器后台兜底。
+
+界面会明确区分「搜索中」「找到 N 条」「搜索索引没收录但代码有效」「确实没有这个代码」，
+不会出现"输入了却什么都没出来、也不知道哪里错了"的情况。
+
+> 注意：搜索索引和行情库里都可能存在**无效代码占位**。例如 `603460` 在腾讯返回
+> `v_pv_none_match`、东财返回 `TotalCount:0` —— 这个代码确实不存在（相邻的 `603459`
+> 红板科技、`603461` 都正常）。遇到这种情况插件会直接告诉你"没有找到"，而不是列表空白。
+
+### Cookie
+
+东方财富的请求会带会话 cookie（`qgqp_b_id`）—— 浏览器访问 quote.eastmoney.com 时就是这个标识，
+带上它能让请求更像正常会话，降低被风控直接断连的概率。插件会自动维护一份 30 分钟有效期的会话 cookie，
+也可以在设置页粘贴你自己的 cookie（部分接口在特定出口 IP 下只认有效会话）。
+
+### 踩过的坑（都已在代码里处理）
+
+- 东财请求必须带 `ut=fa5fd1943c7b386f172d6893dbfba10b`，否则服务端直接断开连接；
+- 缺失数值用字符串 `"-"` 表示，不能当 0 处理；
+- secid 前缀：沪市 `1.`、深市/北交所 `0.`、港股 `116.`；
+- 腾讯行情是 **GBK** 编码，必须按 GBK 解码；
+- 腾讯日K 的 `count` 参数会多给 1 行（含当日），需要 `takeLast`；
+- 腾讯的复权 key 不统一：A股是 `qfqday`，港股返回 `day`，两个都要兜；
+- `mcode-tools` 的 args 文件**必须无 BOM**，且路径用正斜杠，否则报 `Connector arguments must be valid JSON`；
+- 图表有**三条异步取数路径**（公网快路径 / 恒生慢路径 / 恒生校准），
+  各自的令牌必须独立：共用一个 `requestId` 时，慢路径会先把计数器加一，
+  快路径回来发现"令牌不匹配"就把结果丢掉——表现是**点了别的股票，下面的图不切换**。
+
+### 数值口径
+
+| 字段 | 口径 | 示例 |
+| --- | --- | --- |
+| 成交量 | 万手（A 股）/ 万股（港股） | 534,811 手 → `53.48万手` |
+| 成交额 | 亿（不足 1 亿回落成万） | 187,914,254 元 → `1.88亿`；5,000,000 元 → `500.00万` |
+| 涨跌幅 / 涨跌额 | 带正负号 | `+5.00%` / `-0.03` |
+| 市盈率 | 两位小数，可为负 | `-18.87` |
+
+## 构建
+
+编译目标直接指向本机安装的 IDEA，因此产物与实际运行的 IDE 完全一致，也不用下载 600MB 的发行包。
+
+```powershell
+# 1. 确认 gradle.properties 里的 ideaHome 指向你的 IDEA 安装目录
+#    默认值：D:/cdd/IntelliJ IDEA 2022.3.3
+
+# 2. 构建（需要 JDK 17）
+$env:JAVA_HOME = 'C:\Program Files\Java\jdk-17.0.1'
+.\gradlew.bat clean buildPlugin verifyPluginStructure
+
+# 产物：build\dist\stockview-1.0.0.zip
+```
+
+`verifyPluginStructure` 会解析 `plugin.xml`，逐个核对其中声明的类是否真的存在于产物 jar 里，
+用来替代需要联网下载 IDE 的官方 Plugin Verifier。
+
+### 冒烟测试
+
+数据层不依赖 IntelliJ 平台，可以直接在普通 JVM 上跑真实接口：
+
+```powershell
+.\gradlew.bat smokeTest
+```
+
+覆盖：符号规范化（沪/深/北/港，12 种写法）、批量行情（A 股 + 港股 + 北交所）、日 K、分时、
+中文名 / 拼音首字母 / 代码三种搜索、代码直查、无效代码识别，以及**表格渲染器的红涨绿跌**（无头 Swing）。
+
+> 渲染器这块出过两个静默 bug：
+> 1. `DefaultTableCellRenderer` 返回的是普通 `JLabel` 而不是 `JBLabel`，
+>    代码里写 `if (comp is JBLabel)` 导致上色逻辑一次都没执行过（表格全是白字）；
+> 2. `table.setDefaultRenderer(Any::class.java, renderer)` 在 **JBTable** 上对数值列不生效——
+>    JBTable 会按列的 Class 走自己的数字渲染器，结果成交量显示成 `534,811`、价格不上色。
+>    修法是**逐列设置** `TableColumn.setCellRenderer`（`JTable.getDefaultRenderer(int)` 的第一优先级）。
+>
+> 所以渲染器被抽成独立类 `QuoteCellRenderer`，并补了无头 Swing 回归测试——
+> **测试必须用 JBTable、必须走 `table.getCellRenderer()` 的真实查找路径**，
+> 直接调渲染器等于没测（我第一版就是这么漏掉的）。
+> **UI 行为必须有测试，光靠编译通过不算数**。
+
+> 本机网络对 `services.gradle.org` 只有 ~7KB/s，所以 `gradle-wrapper.properties` 里的
+> distributionUrl 指向了腾讯云镜像；`settings.gradle.kts` 的依赖仓库也优先走阿里云镜像。
+
+## 安装
+
+IDE → Settings → Plugins → ⚙ → Install Plugin from Disk… → 选 `stockview-1.0.0.zip` → 重启 IDE。
+
+重启后：右侧工具窗口出现 **StockView**；底部状态栏出现行情条；`工具` 菜单里有四个动作。
+
+## 兼容性
+
+- 编译目标：IntelliJ IDEA 2022.3（`since-build=223`），IDEA 2023 / 2024 / 2025 同样可用；
+- 只依赖 `com.intellij.modules.platform`，Community 与 Ultimate 都能装；
+- 需要 JDK 17 运行（2022.3 起 IDE 本身即基于 JBR 17）。
+
+## 目录
+
+```
+src/main/kotlin/com/bigfish/stockview/
+├── core/        # 数据层：行情客户端、JSON 解析、符号规范化、轮询服务
+├── settings/    # 持久化配置 + 设置页
+├── ui/          # 工具窗口、状态栏组件、搜索对话框、自绘图表、单元格渲染器
+└── actions/     # 工具菜单动作
+```
+
+## 发布到 GitHub / Marketplace
+
+```powershell
+# 1. 构建
+.\gradlew.bat buildPlugin verifyPluginStructure smokeTest
+
+# 2. 发布（建仓库 → 推 main → 打 v1.0.0 标签 → 建 Release 并挂 zip）
+$env:GH_TOKEN = '<your fine-grained PAT>'
+.\scripts\publish-github.ps1 -GitHubUser <你的用户名> -Token $env:GH_TOKEN
+```
+
+Marketplace 上架需要先在 [plugins.jetbrains.com](https://plugins.jetbrains.com) 建好插件草稿、
+拿到 **upload token**，然后追加 `-MarketplaceUploadToken <token>` 参数；或直接用 REST 上传：
+
+```powershell
+$uri = 'https://plugins.jetbrains.com/plugin/uploadPlugin'
+Invoke-RestMethod -Uri $uri -Method POST -ContentType 'multipart/form-data' `
+  -Form @{ plugin = Get-Item 'build\dist\stockview-1.0.0.zip'; channel = ''; token = '<upload token>' }
+```
+
+仓库里还带了一条 GitHub Actions（`.github/workflows/build.yml`）：推送 tag 时自动构建并把 zip
+挂到 Release 上。
+
+## License
+
+[Apache License 2.0](LICENSE)
