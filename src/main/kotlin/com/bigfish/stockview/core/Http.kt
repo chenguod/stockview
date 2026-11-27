@@ -27,6 +27,34 @@ object Http {
     @Volatile
     var customCookie: String? = null
 
+    const val PROXY_AUTO = "AUTO"
+    const val PROXY_MANUAL = "MANUAL"
+    const val PROXY_DIRECT = "DIRECT"
+
+    /**
+     * 代理模式：
+     * - [PROXY_AUTO] 跟随 IDE 的 HTTP 代理设置（设置 → HTTP Proxy）；
+     * - [PROXY_MANUAL] 用设置页手填的 host:port；
+     * - [PROXY_DIRECT] 强制直连。
+     *
+     * 为什么需要这个：
+     * 1. **平台惯例** —— 插件不该绕过用户/公司的代理，IDE 配了代理就跟着走；
+     * 2. **逃生舱** —— 东财的限流是按出口 IP 触发的（实测突发 15 次即进限流窗口，
+     *    push2 / push2his 一起挂）。直连出口要是被"降权"，换个出口就能立刻恢复。
+     *
+     * 注意：**这不是限流的主因**。实测（2026-11-27）浏览器和插件走的是同一条直连出口，
+     * 浏览器照样不被限流 —— 差别在请求频率（浏览器看一次盘几个请求，插件是持续轮询）。
+     * 所以真正的解法是控制频率 + 退避 + 把滞后标出来，代理只是备选。
+     */
+    @Volatile
+    var proxyMode: String = PROXY_AUTO
+
+    @Volatile
+    var proxyHost: String = ""
+
+    @Volatile
+    var proxyPort: Int = 0
+
 
 
     /**
@@ -55,7 +83,10 @@ object Http {
     }
 
     private fun getOnce(url: String, charset: Charset, referer: String?, withCookie: Boolean): String {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val target = URL(url)
+        // 注意：JDK 的 URLConnection 没有 setProxy()，带代理要用 JDK11+ 的 URL.openConnection(Proxy)
+        val proxy = resolveProxy(target)
+        val conn = (if (proxy != null) target.openConnection(proxy) else target.openConnection()) as HttpURLConnection
         try {
             conn.requestMethod = "GET"
             conn.connectTimeout = CONNECT_TIMEOUT_MS
@@ -79,6 +110,35 @@ object Http {
             return readAll(conn.inputStream, charset)
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /**
+     * 决定这次请求走不走代理。
+     *
+     * AUTO 模式复用 IDE 自己的代理选择器（`CommonProxy`），所以只要用户在
+     * 设置 → HTTP Proxy 里配了代理，插件就自动跟上；IDE 没配时退回直连。
+     */
+    private fun resolveProxy(target: URL): java.net.Proxy? {
+        return try {
+            when (proxyMode) {
+                PROXY_DIRECT -> null
+                PROXY_MANUAL -> {
+                    val host = proxyHost.trim()
+                    if (host.isEmpty() || proxyPort <= 0) null
+                    else java.net.Proxy(
+                        java.net.Proxy.Type.HTTP,
+                        java.net.InetSocketAddress(host, proxyPort),
+                    )
+                }
+                else -> {
+                    val selected = com.intellij.util.proxy.CommonProxy.getInstance().select(target)
+                    selected?.firstOrNull { it.type() != java.net.Proxy.Type.DIRECT }
+                }
+            }
+        } catch (e: Throwable) {
+            // IDE 平台 API 在非 IDE 环境不可用 → 退回直连
+            null
         }
     }
 

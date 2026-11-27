@@ -25,6 +25,9 @@ class StockViewConfigurable : Configurable {
     private val cookieField = JBTextField(40)
     private val hengshengCheck = JBCheckBox("详情层优先使用恒生（本机连接器，需 MiniMax Code 在运行）", true)
     private val cliField = JBTextField(40)
+    private val proxyCombo = ComboBox(arrayOf("自动（跟随 IDE 的 HTTP 代理设置）", "手动指定", "直连（不用代理）"))
+    private val proxyHostField = JBTextField(20)
+    private val proxyPortField = JBTextField(8)
 
     override fun getDisplayName(): String = "StockView"
 
@@ -40,6 +43,9 @@ class StockViewConfigurable : Configurable {
         panel.addLabeledComponent(JBLabel("自定义 Cookie（可选）"), cookieField)
         panel.addComponent(hengshengCheck)
         panel.addLabeledComponent(JBLabel("恒生 CLI 路径（空=自动）"), cliField)
+        panel.addLabeledComponent(JBLabel("网络代理"), proxyCombo)
+        panel.addLabeledComponent(JBLabel("代理地址"), proxyHostField)
+        panel.addLabeledComponent(JBLabel("代理端口"), proxyPortField)
         panel.addComponentFillVertically(JPanel(), 0)
         val result = panel.panel
         result.border = JBUI.Borders.empty(8)
@@ -55,7 +61,10 @@ class StockViewConfigurable : Configurable {
             sourceCombo.selectedIndex != sourceIndex(state.sourceMode) ||
             cookieField.text.trim() != state.customCookie.trim() ||
             hengshengCheck.isSelected != state.useHengsheng ||
-            cliField.text.trim() != state.hengshengCliPath.trim()
+            cliField.text.trim() != state.hengshengCliPath.trim() ||
+            proxyCombo.selectedIndex != proxyIndex(state.proxyMode) ||
+            proxyHostField.text.trim() != state.proxyHost.trim() ||
+            proxyPortField.text.trim() != state.proxyPort.toString()
     }
 
     override fun apply() {
@@ -68,7 +77,10 @@ class StockViewConfigurable : Configurable {
         state.customCookie = cookieField.text.trim()
         state.useHengsheng = hengshengCheck.isSelected
         state.hengshengCliPath = cliField.text.trim()
-        // 立即生效：换 cookie / 换源后重新握手
+        state.proxyMode = proxyModeOf(proxyCombo.selectedIndex)
+        state.proxyHost = proxyHostField.text.trim()
+        state.proxyPort = proxyPortField.text.trim().toIntOrNull() ?: 0
+        // 立即生效：换 cookie / 代理 / 源后重新握手
         service()?.applyRuntimeSettings()
         service()?.refreshNow()
     }
@@ -83,6 +95,9 @@ class StockViewConfigurable : Configurable {
         cookieField.text = state.customCookie
         hengshengCheck.isSelected = state.useHengsheng
         cliField.text = state.hengshengCliPath
+        proxyCombo.selectedIndex = proxyIndex(state.proxyMode)
+        proxyHostField.text = state.proxyHost
+        proxyPortField.text = state.proxyPort.toString()
     }
 
     private fun service(): QuoteService? =
@@ -109,6 +124,18 @@ class StockViewConfigurable : Configurable {
     private fun sourceModeOf(index: Int): String = when (index) {
         1 -> "EASTMONEY"
         2 -> "TENCENT"
+        else -> "AUTO"
+    }
+
+    private fun proxyIndex(mode: String): Int = when (mode) {
+        "MANUAL" -> 1
+        "DIRECT" -> 2
+        else -> 0
+    }
+
+    private fun proxyModeOf(index: Int): String = when (index) {
+        1 -> "MANUAL"
+        2 -> "DIRECT"
         else -> "AUTO"
     }
 }

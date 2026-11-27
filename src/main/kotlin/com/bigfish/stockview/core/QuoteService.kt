@@ -78,10 +78,13 @@ class QuoteService : Disposable {
         schedule(0L)
     }
 
-    /** 把设置里的 cookie / CLI 路径应用到运行时。 */
+    /** 把设置里的 cookie / 代理 / CLI 路径应用到运行时。 */
     fun applyRuntimeSettings() {
         val state = StockViewSettings.getInstance().state
         Http.customCookie = state.customCookie.ifBlank { null }
+        Http.proxyMode = state.proxyMode
+        Http.proxyHost = state.proxyHost
+        Http.proxyPort = state.proxyPort
         if (state.hengshengCliPath.isNotBlank()) {
             HengshengLocal.cliPath = state.hengshengCliPath
         }

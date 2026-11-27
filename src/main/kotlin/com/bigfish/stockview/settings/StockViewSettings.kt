@@ -48,6 +48,16 @@ class StockViewSettings : PersistentStateComponent<StockViewSettings.State> {
         /** 恒生 CLI 路径，空表示自动探测。 */
         @JvmField
         var hengshengCliPath: String = ""
+
+        /** 代理模式：AUTO 跟随 IDE 设置 / MANUAL 手填 / DIRECT 直连。 */
+        @JvmField
+        var proxyMode: String = "AUTO"
+
+        @JvmField
+        var proxyHost: String = ""
+
+        @JvmField
+        var proxyPort: Int = 0
     }
 
     private var state = State()
