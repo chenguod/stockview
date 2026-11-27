@@ -5,7 +5,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 轻量 HTTP 客户端。刻意使用 [HttpURLConnection] 而不是 java.net.http：
@@ -28,14 +27,7 @@ object Http {
     @Volatile
     var customCookie: String? = null
 
-    /** 自动维护的会话 cookie。 */
-    private val sessionCookie = AtomicReference<String?>(null)
 
-    /** 会话 cookie 最近一次刷新时间，超过 30 分钟自动作废。 */
-    @Volatile
-    private var sessionCookieAt: Long = 0L
-
-    private const val SESSION_TTL_MS = 30 * 60 * 1000L
 
     /**
      * @param retries 额外重试次数（总请求次数 = retries + 1）
@@ -84,7 +76,6 @@ object Http {
                 val body = readAll(conn.errorStream, charset)
                 throw IllegalStateException("HTTP $code ${body.take(160)}")
             }
-            captureCookies(conn)
             return readAll(conn.inputStream, charset)
         } finally {
             conn.disconnect()
@@ -92,70 +83,15 @@ object Http {
     }
 
     /**
-     * 当前要带上的 cookie：用户自定义优先；否则用自动会话 cookie。
+     * 当前要带上的 cookie：只有用户显式配置的才带。
      *
-     * 自动会话 cookie 从东财首页拿一次；若对方没下发（常见：靠 JS 写入），
-     * 就生成一个稳定的 `qgqp_b_id`，与浏览器行为一致。
+     * 实测结论（2026-11-27，低频 + 突发各 15 次对照）：
+     * 东财 push2 系列接口**不强制校验 cookie**，带不带返回值完全一样；
+     * 真正的拦截是**按 IP 的速率限制**（突发 15 次就进限流窗口，且 push2 / push2his 一起挂）。
+     * 所以这里不再自动去握手东财首页拿 cookie（那只是多打一次请求、多个失败点），
+     * 但保留用户自定义入口 —— 万一某些出口 IP 确实认会话，可以自己粘一个。
      */
-    fun currentCookie(): String? {
-        customCookie?.takeIf { it.isNotBlank() }?.let { return it }
-        val cached = sessionCookie.get()
-        val age = System.currentTimeMillis() - sessionCookieAt
-        if (cached != null && age < SESSION_TTL_MS) return cached
-        val fresh = bootstrapSessionCookie()
-        sessionCookie.set(fresh)
-        sessionCookieAt = System.currentTimeMillis()
-        return fresh
-    }
-
-    /** 丢弃缓存的会话 cookie（主源被判死时调用，逼它重新握手）。 */
-    fun invalidateSession() {
-        sessionCookie.set(null)
-        sessionCookieAt = 0L
-    }
-
-    private fun bootstrapSessionCookie(): String {
-        return try {
-            val conn = URL("https://quote.eastmoney.com/").openConnection() as HttpURLConnection
-            try {
-                conn.requestMethod = "GET"
-                conn.connectTimeout = CONNECT_TIMEOUT_MS
-                conn.readTimeout = READ_TIMEOUT_MS
-                conn.setRequestProperty("User-Agent", USER_AGENT)
-                conn.setRequestProperty("Referer", "https://quote.eastmoney.com/")
-                val code = conn.responseCode
-                if (code in 200..299) {
-                    captureCookies(conn)
-                    sessionCookie.get()?.let { return it }
-                }
-            } finally {
-                conn.disconnect()
-            }
-            synthesizeSessionCookie()
-        } catch (e: Exception) {
-            synthesizeSessionCookie()
-        }
-    }
-
-    /** 生成一个格式合法的会话标识。 */
-    private fun synthesizeSessionCookie(): String {
-        val id = java.util.UUID.randomUUID().toString().replace("-", "")
-        return "qgqp_b_id=$id"
-    }
-
-    private fun captureCookies(conn: HttpURLConnection) {
-        val raw = conn.headerFields["Set-Cookie"] ?: return
-        val pairs = raw.mapNotNull { header ->
-            val first = header.substringBefore(';').trim()
-            if (first.contains('=')) first else null
-        }
-        if (pairs.isNotEmpty()) {
-            val existing = sessionCookie.get()
-            val merged = if (existing.isNullOrBlank()) pairs.joinToString("; ") else existing + "; " + pairs.joinToString("; ")
-            sessionCookie.set(merged)
-            sessionCookieAt = System.currentTimeMillis()
-        }
-    }
+    fun currentCookie(): String? = customCookie?.takeIf { it.isNotBlank() }
 
     private fun readAll(stream: InputStream?, charset: Charset): String {
         if (stream == null) return ""

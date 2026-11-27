@@ -136,6 +136,8 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
             }
         }
         panel.add(intervalCombo)
+        // 实测：突发请求会触发东财按 IP 的速率限制，1 秒一刷很容易被打断
+        panel.add(JBLabel("<html><font color='#8A8F99'>⚠ 1秒易触发东财限流</font></html>"))
 
         panel.add(statusLabel)
         return panel

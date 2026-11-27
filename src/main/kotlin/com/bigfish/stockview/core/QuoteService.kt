@@ -401,12 +401,19 @@ class QuoteService : Disposable {
                 }
                 error = "${provider.source.label} 返回空数据"
             } catch (e: Exception) {
-                error = "${provider.source.label}：${e.message ?: e.javaClass.simpleName}"
+                // 实测：东财的拦截是**按 IP 的速率限制**，表现为连接被直接断开
+                val raw = e.message ?: ""
+                error = if (raw.contains("closed") || raw.contains("reset") ||
+                    raw.contains("Unexpected end") || raw.contains("Connection reset")
+                ) {
+                    "${provider.source.label} 疑似被限流（IP 速率限制）"
+                } else {
+                    "${provider.source.label}：$raw"
+                }
                 log.debug("行情刷新失败：${provider.source.label}", e)
                 if (provider.source == QuoteSource.EASTMONEY) {
-                    // 东财被限流，冷却 5 分钟，期间直接走备用源
+                    // 东财被限流（IP 级速率限制），冷却 5 分钟，期间直接走备用源
                     eastmoneyCooldownUntil = System.currentTimeMillis() + 5 * 60 * 1000L
-                    Http.invalidateSession()
                 }
             }
         }
