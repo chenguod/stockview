@@ -121,4 +121,24 @@ object Format {
             cal.get(java.util.Calendar.SECOND),
         )
     }
+
+    /**
+     * 带时效的时间戳：数据超过 3 分钟就算延迟，直接标出来。
+     *
+     * 腾讯 / 新浪的港股行情延迟 15~25 分钟，不标出来会让人以为看到的是实时价——
+     * 2026-11-27 就出现过「插件显示 97.85、实际 101.4」这种误解。
+     */
+    fun timeWithLag(ts: Long): String {
+        val base = time(ts)
+        if (ts <= 0) return base
+        val lag = System.currentTimeMillis() / 1000 - ts
+        return if (lag > 180) "$base ⚠${lag / 60}分前" else base
+    }
+
+    /** 数据滞后秒数（0 表示未知或实时）。 */
+    fun lagSeconds(ts: Long): Long {
+        if (ts <= 0) return 0
+        val lag = System.currentTimeMillis() / 1000 - ts
+        return if (lag < 0) 0 else lag
+    }
 }

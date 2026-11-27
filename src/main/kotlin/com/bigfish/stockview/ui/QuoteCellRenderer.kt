@@ -76,7 +76,12 @@ class QuoteCellRenderer(private val model: StockTableModel) : DefaultTableCellRe
         appendLine("开 ${com.bigfish.stockview.core.Format.price(quote.open)}  高 ${com.bigfish.stockview.core.Format.price(quote.high)}  低 ${com.bigfish.stockview.core.Format.price(quote.low)}  昨 ${com.bigfish.stockview.core.Format.price(quote.prevClose)}")
         appendLine("量 ${com.bigfish.stockview.core.Format.volume(quote.volume, quote.volumeUnit)}  额 ${com.bigfish.stockview.core.Format.amount(quote.amount)}  换手 ${quote.turnoverRate ?: "--"}")
         appendLine("PE ${quote.pe ?: "--"}  PB ${quote.pb ?: "--"}  总市值 ${com.bigfish.stockview.core.Format.marketCap(quote.totalCap)}")
-        appendLine("更新时间 ${com.bigfish.stockview.core.Format.time(quote.updateTime)}")
+        val lag = com.bigfish.stockview.core.Format.lagSeconds(quote.updateTime)
+        if (lag > 180) {
+            appendLine("数据源 ${quote.source.label} · 数据时间 ${com.bigfish.stockview.core.Format.time(quote.updateTime)} · ⚠ 滞后 ${lag / 60} 分钟")
+        } else {
+            appendLine("数据源 ${quote.source.label} · 数据时间 ${com.bigfish.stockview.core.Format.time(quote.updateTime)}")
+        }
     }
 
     companion object {

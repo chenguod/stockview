@@ -373,11 +373,16 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
     private fun updateStatus() {
         val error = service.lastError
         val source = service.activeSource.label
+        val oldestLag = service.allQuotes().values
+            .map { Format.lagSeconds(it.updateTime) }
+            .filter { it > 0 }
+            .maxOrNull() ?: 0L
+        val lagText = if (oldestLag > 180) " · 最旧 ${oldestLag / 60} 分前" else ""
         val text = if (error != null) {
             "<html><font color='#D93025'>● ${escape(error)}</font></html>"
         } else {
             val time = Format.time(service.lastUpdatedAt)
-            "<html><font color='#1E8E3E'>● ${TradingSession.marketStatusLabel()} · $time · $source</font></html>"
+            "<html><font color='#1E8E3E'>● ${TradingSession.marketStatusLabel()} · $time · $source$lagText</font></html>"
         }
         statusLabel.text = text
     }
@@ -407,7 +412,15 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
             "总市值 ${Format.marketCap(quote.totalCap)} " +
             "更新 ${Format.time(quote.updateTime)} " +
             "<font color='#8A8F99'>[${quote.source.label}]</font>" +
+            lagNotice(quote) +
             "</html>"
+    }
+
+    /** 数据明显滞后时给出提醒（腾讯/新浪的港股会延迟 15~25 分钟）。 */
+    private fun lagNotice(quote: Quote): String {
+        val lag = Format.lagSeconds(quote.updateTime)
+        if (lag <= 180) return ""
+        return " <font color='#D93025'>⚠ 数据滞后 ${lag / 60} 分钟</font>"
     }
 
     private fun escape(s: String): String =

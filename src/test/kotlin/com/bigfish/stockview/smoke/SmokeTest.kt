@@ -127,7 +127,26 @@ fun main() {
     }
 
     println()
-    println("=== 6. 跨源交叉验证（同一时刻的价格应当一致）===")
+    println("=== 6. 港股实时兜底（分时接口拼快照）===")
+    runSection("港股兜底") {
+        val hk = StockSymbol.parse("00700")!!
+        val viaTrends = Eastmoney.snapshotViaTrends(hk)
+        check("分时兜底能取到港股快照", viaTrends != null)
+        if (viaTrends != null) {
+            println("  兜底快照: ${viaTrends.name} ${viaTrends.price} 昨收=${viaTrends.prevClose} 量=${viaTrends.volume} 额=${viaTrends.amount}")
+            check("兜底价格 > 0", viaTrends.price > 0)
+            check("兜底带得出昨收", viaTrends.prevClose > 0)
+            val lag = Format.lagSeconds(viaTrends.updateTime)
+            println("  数据滞后 ${lag} 秒")
+            check("兜底数据是新的（滞后 < 5 分钟）", lag in 0..300)
+        }
+        // 延迟标注
+        check("实时数据不标延迟", !Format.timeWithLag(System.currentTimeMillis() / 1000).contains("⚠"))
+        check("15 分钟前的数据标出延迟", Format.timeWithLag(System.currentTimeMillis() / 1000 - 900).contains("⚠"))
+    }
+
+    println()
+    println("=== 7. 跨源交叉验证（同一时刻的价格应当一致）===")
     runSection("交叉验证") {
         val symbol = StockSymbol.parse("600519")!!
         val em = Eastmoney.quotes(listOf(symbol))[symbol.canonical]

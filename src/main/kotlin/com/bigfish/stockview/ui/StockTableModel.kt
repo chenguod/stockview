@@ -94,7 +94,7 @@ class StockTableModel : AbstractTableModel() {
             COL_AMOUNT -> Format.amount(quote.amount)
             COL_TURNOVER -> quote.turnoverRate?.let { String.format("%.2f%%", it) } ?: "--"
             COL_PE -> quote.pe?.let { String.format("%.2f", it) } ?: "--"
-            COL_TIME -> Format.time(quote.updateTime)
+            COL_TIME -> Format.timeWithLag(quote.updateTime)
             else -> ""
         }
     }

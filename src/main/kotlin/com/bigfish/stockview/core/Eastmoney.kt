@@ -39,22 +39,107 @@ object Eastmoney : MarketDataProvider {
     override fun quotes(symbols: List<StockSymbol>): Map<String, Quote> {
         if (symbols.isEmpty()) return emptyMap()
         val result = HashMap<String, Quote>()
+        val failed = ArrayList<StockSymbol>()
         symbols.distinctBy { it.emSecId }.chunked(60).forEach { chunk ->
             val secids = chunk.joinToString(",") { it.emSecId }
             val url = "$PUSH2?ut=$UT&fltt=2&invt=2&fields=$QUOTE_FIELDS&secids=$secids"
-            val json = JsonValue.parse(Http.get(url, referer = REFERER))
-            val diff = json["data"]?.get("diff")
-            val list = when (diff) {
-                is JsonValue.Arr -> diff.items
-                is JsonValue.Obj -> listOf(diff)
-                else -> emptyList()
-            }
-            list.forEach itemLoop@{ item ->
-                val quote = parseQuote(item) ?: return@itemLoop
-                result[quote.symbol.canonical] = quote
+            try {
+                val json = JsonValue.parse(Http.get(url, referer = REFERER))
+                val diff = json["data"]?.get("diff")
+                val list = when (diff) {
+                    is JsonValue.Arr -> diff.items
+                    is JsonValue.Obj -> listOf(diff)
+                    else -> emptyList()
+                }
+                list.forEach itemLoop@{ item ->
+                    val quote = parseQuote(item) ?: return@itemLoop
+                    result[quote.symbol.canonical] = quote
+                }
+                chunk.forEach { s -> if (!result.containsKey(s.canonical)) failed.add(s) }
+            } catch (e: Exception) {
+                // 快照接口被限流 → 整批转兜底
+                failed.addAll(chunk)
             }
         }
+        // 兜底：快照接口(push2)被限流时，用同厂商的**分时接口**(push2his)取实时价。
+        // 两个是不同域名，实测限流只打快照，分时照常可用 → 港股照样实时。
+        failed.forEach { symbol ->
+            val quote = snapshotViaTrends(symbol) ?: return@forEach
+            result[quote.symbol.canonical] = quote
+        }
         return result
+    }
+
+    /**
+     * 用分时序列末根 bar 拼出一份实时快照。
+     *
+     * 适用场景：push2 快照接口对同一 IP 高频请求会断连，而 push2his 分时接口不受影响。
+     * 分时最后一根 bar 就是当前成交价（1 分钟内），preClose 给出昨收。
+     */
+    fun snapshotViaTrends(symbol: StockSymbol): Quote? {
+        val url = "$TRENDS2?secid=${symbol.emSecId}&ut=$UT&fields1=f1,f2,f3,f4,f5,f6,f7,f8" +
+            "&fields2=f51,f52,f53,f54,f55,f56,f57,f58&iscr=0&ndays=1"
+        val payload = try {
+            JsonValue.parse(Http.get(url, referer = REFERER))
+        } catch (e: Exception) {
+            return null
+        }
+        val data = payload["data"] ?: return null
+        val trends = data["trends"]?.asArr() ?: return null
+        if (trends.isEmpty()) return null
+
+        val bars = trends.mapNotNull { it.asString()?.split(",") }.filter { it.size >= 8 }
+        if (bars.isEmpty()) return null
+        val last = bars.last()
+        val price = last[1].toDoubleOrNull() ?: return null
+        val prevClose = data["preClose"]?.asDouble() ?: return null
+        val open = bars.first().getOrNull(1)?.toDoubleOrNull() ?: price
+        var high = price
+        var low = price
+        bars.forEach { b ->
+            val c = b.getOrNull(1)?.toDoubleOrNull() ?: return@forEach
+            if (c > high) high = c
+            if (c < low) low = c
+        }
+        // 成交量口径：A 股是手、港股是股，与 Quote.volumeUnit 一致
+        val volume = last.getOrNull(5)?.toDoubleOrNull() ?: 0.0
+        val amount = last.getOrNull(6)?.toDoubleOrNull() ?: 0.0
+        val updateTime = parseBarTime(last.getOrNull(0))
+        return Quote(
+            symbol = symbol,
+            name = data["name"]?.asString() ?: symbol.code,
+            price = price,
+            changeAmount = price - prevClose,
+            changePercent = if (prevClose > 0) (price - prevClose) / prevClose * 100.0 else 0.0,
+            open = open,
+            high = high,
+            low = low,
+            prevClose = prevClose,
+            volume = volume.toLong(),
+            amount = amount,
+            turnoverRate = null,
+            volumeRatio = null,
+            pe = null,
+            pb = null,
+            totalCap = null,
+            floatCap = null,
+            updateTime = updateTime,
+            source = QuoteSource.EASTMONEY,
+        )
+    }
+
+    /** 分时 bar 的时间字段是 "yyyy-MM-dd HH:mm"（北京时间）。 */
+    private fun parseBarTime(raw: String?): Long {
+        val text = raw?.trim().orEmpty()
+        if (text.length < 16) return 0L
+        return try {
+            java.time.LocalDateTime
+                .parse(text.substring(0, 16).replace(' ', 'T'))
+                .atZone(java.time.ZoneId.of("Asia/Shanghai"))
+                .toEpochSecond()
+        } catch (e: Exception) {
+            0L
+        }
     }
 
     /**
