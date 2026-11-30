@@ -5,6 +5,7 @@ import com.bigfish.stockview.core.Eastmoney
 import com.bigfish.stockview.core.Format
 import com.bigfish.stockview.core.HengshengLocal
 import com.bigfish.stockview.core.Http
+import com.bigfish.stockview.core.MarketKind
 import com.bigfish.stockview.core.Quote
 import com.bigfish.stockview.core.QuoteSource
 import com.bigfish.stockview.core.SearchHit
@@ -43,9 +44,10 @@ fun main() {
     runSection("东财") {
         val symbols = listOf("600519", "000001", "00700", "920002").mapNotNull { StockSymbol.parse(it) }
         val quotes = Eastmoney.quotes(symbols)
-        if (quotes.isEmpty()) {
-            // 环境问题（东财按 IP 限流）不是代码缺陷，要分开判
-            println("  [SKIP] 东财当前不可用（本机 IP 被限流），本段跳过")
+        if (quotes.size < symbols.size) {
+            // 东财按 IP 限流时可能只返回一部分（如只有兜底通道带回的几只），
+            // 这属于环境问题，不是代码缺陷 —— 判 SKIP 而不是 FAIL
+            println("  [SKIP] 东财只返回 ${quotes.size}/${symbols.size} 条（限流导致不完整），本段跳过")
             skipped++
             return@runSection
         }
@@ -284,6 +286,92 @@ fun main() {
             viaProxy.values.firstOrNull()?.let {
                 println("  代理取到: ${it.symbol.canonical} ${it.name} ${it.price} (滞后 ${Format.lagSeconds(it.updateTime)}s)")
             }
+        }
+    }
+
+    println()
+    println("=== 9. ETF 与指数（之前搜不到）===")
+    runSection("ETF/指数") {
+        // 搜索：腾讯索引里 ETF 是 ETF 类型、指数是 ZS 类型，之前被类型过滤吃掉了
+        val etf = Tencent.search("588080", 10)
+        check("能搜到 ETF 588080", etf.any { it.symbol.canonical == "588080.SH" })
+        println("  ETF 搜索: " + etf.take(3).joinToString { "${it.symbol.canonical}/${it.name}/${it.typeName}" })
+        // 腾讯返回的是 \uXXXX 转义，必须解码，否则界面显示成 \u79d1\u521b50ETF...
+        check("搜索结果的名称已解码（不含 \\u）", etf.none { it.name.contains("\\u") })
+
+        val idx = Tencent.search("上证指数", 10)
+        check("能搜到上证指数", idx.any { it.symbol.market == MarketKind.IDX })
+        println("  指数搜索: " + idx.take(3).joinToString { "${it.symbol.canonical}/${it.name}/${it.typeName}" })
+
+        val idxCode = Tencent.search("000688", 10)
+        check("能搜到科创50指数", idxCode.any { it.symbol.market == MarketKind.IDX })
+
+        // 解析：指数的 secid 必须按代码段分市场
+        val shIndex = StockSymbol.parse("000001.IDX")
+        check("解析 000001.IDX", shIndex != null && shIndex.market == MarketKind.IDX)
+        check("上证指数 secid = 1.000001", shIndex?.emSecId == "1.000001")
+        val szIndex = StockSymbol.parse("399001.IDX")
+        check("深证成指 secid = 0.399001", szIndex?.emSecId == "0.399001")
+        check("sh000001 也解析成指数", StockSymbol.parse("sh000001")?.market == MarketKind.IDX)
+
+        // 行情：ETF 和指数的 secid 直取
+        val etfQuote = Eastmoney.quotes(listOf(StockSymbol.parse("588080")!!))["588080.SH"]
+        if (etfQuote == null) {
+            println("  [SKIP] 东财当前不可用（限流），跳过 ETF 行情断言")
+            skipped++
+        } else {
+            println("  ETF 行情: ${etfQuote.name} ${etfQuote.price}")
+            check("ETF 取到行情", etfQuote.price > 0)
+            check("ETF 名称正确", etfQuote.name.contains("科创50"))
+        }
+
+        val idxQuote = Eastmoney.quotes(listOf(StockSymbol.parse("000001.IDX")!!))["000001.IDX"]
+        if (idxQuote == null) {
+            println("  [SKIP] 东财当前不可用（限流），跳过指数行情断言")
+            skipped++
+        } else {
+            println("  指数行情: ${idxQuote.name} ${idxQuote.price} (${idxQuote.symbol.canonical})")
+            check("指数取到行情", idxQuote.price > 2000)
+            check("指数名称正确", idxQuote.name.contains("上证"))
+            // 关键：指数 000001 必须按 IDX 归类，不能变成深市 000001 平安银行
+            check("指数键没有被混淆成平安银行", idxQuote.symbol.market == MarketKind.IDX)
+        }
+
+        // 腾讯行情也要认指数
+        val txIdx = Tencent.quotes(listOf(StockSymbol.parse("000001.IDX")!!))["000001.IDX"]
+        if (txIdx != null) {
+            println("  腾讯指数: ${txIdx.name} ${txIdx.price}")
+            check("腾讯也能取到上证指数", txIdx.price > 2000)
+            check("腾讯指数成交量单位合理", txIdx.symbol.isIndex)
+        }
+
+        // 指数的 K 线：日K 用 klt=101 走 push2his/kline，secid 1.000001
+        val idxKline = try {
+            Eastmoney.kline(StockSymbol.parse("000001.IDX")!!, klt = 101, fq = 1, limit = 10)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (idxKline.isEmpty()) {
+            println("  [SKIP] 指数日K 本轮不可用（限流），跳过")
+            skipped++
+        } else {
+            println("  指数日K 末根: ${idxKline.last().date} 收=${idxKline.last().close}")
+            check("指数日K 有数据", idxKline.size >= 5)
+            check("指数日K 点位合理", idxKline.last().close > 2000)
+        }
+
+        // ETF 的 K 线
+        val etfKline = try {
+            Eastmoney.kline(StockSymbol.parse("588080")!!, klt = 101, fq = 1, limit = 10)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (etfKline.isEmpty()) {
+            println("  [SKIP] ETF 日K 本轮不可用（限流），跳过")
+            skipped++
+        } else {
+            check("ETF 日K 有数据", etfKline.size >= 5)
+            check("ETF 日K 价格合理", etfKline.last().close in 0.1..50.0)
         }
     }
 

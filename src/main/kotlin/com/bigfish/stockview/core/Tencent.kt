@@ -32,15 +32,16 @@ object Tencent : MarketDataProvider {
     // ------------------------------------------------------------------ 行情
 
     override fun quotes(symbols: List<StockSymbol>): Map<String, Quote> {
-        // 腾讯不支持北交所，直接排除
+        // 腾讯不支持北交所
         val supported = symbols.filter { it.market != MarketKind.BJ }
         if (supported.isEmpty()) return emptyMap()
 
         val result = HashMap<String, Quote>()
+        val keyByCode = supported.associateBy { it.tencentCode }
         supported.distinctBy { it.tencentCode }.chunked(50).forEach { chunk ->
             val codes = chunk.joinToString(",") { it.tencentCode }
             val text = Http.get(QUOTE_URL + codes, Http.GBK, referer = REFERER)
-            parseQuotes(text).forEach { quote ->
+            parseQuotes(text, keyByCode).forEach { quote ->
                 result[quote.symbol.canonical] = quote
             }
         }
@@ -60,12 +61,13 @@ object Tencent : MarketDataProvider {
             return null
         }
         if (text.contains("none_match")) return null
-        return parseQuotes(text).firstOrNull { it.symbol.canonical == symbol.canonical }
+        return parseQuotes(text, mapOf(symbol.tencentCode to symbol))
+            .firstOrNull { it.symbol.canonical == symbol.canonical }
     }
 
-    private fun parseQuotes(text: String): List<Quote> {
+    private fun parseQuotes(text: String, keyByCode: Map<String, StockSymbol>): List<Quote> {
         val out = ArrayList<Quote>()
-        val regex = Regex("""v_([a-z]{2}\d{5,6})="([^"]*)"""")
+        val regex = Regex("""v_([a-z]{2}\d{5,6}|[a-z]{2}[A-Z]+)="([^"]*)"""")
         regex.findAll(text).forEach { match ->
             val code = match.groupValues[1]
             val fields = match.groupValues[2].split("~")
@@ -73,31 +75,34 @@ object Tencent : MarketDataProvider {
 
             fun num(index: Int): Double? = fields.getOrNull(index)?.trim()?.toDoubleOrNull()
 
-            val market = when {
-                code.startsWith("hk") -> MarketKind.HK
-                code.startsWith("sh") -> MarketKind.SH
-                code.startsWith("bj") -> MarketKind.BJ
-                code.startsWith("sz") -> MarketKind.SZ
-                else -> return@forEach
+            // 优先用请求时的 symbol，保证「请求的键」和「返回的键」一致
+            val symbol = keyByCode[code] ?: run {
+                val market = when {
+                    code.startsWith("hk") -> MarketKind.HK
+                    code.startsWith("sh") -> MarketKind.SH
+                    code.startsWith("bj") -> MarketKind.BJ
+                    code.startsWith("sz") -> MarketKind.SZ
+                    else -> return@forEach
+                }
+                StockSymbol(fields.getOrNull(2)?.trim().orEmpty().ifEmpty { code.drop(2) }, market)
             }
-            val symbol = StockSymbol(fields.getOrNull(2)?.trim().orEmpty().ifEmpty { code.drop(2) }, market)
 
             val price = num(3) ?: return@forEach
             val prevClose = num(4) ?: 0.0
             val change = num(31) ?: 0.0
             val changePercent = num(32) ?: 0.0
-            val isHk = market == MarketKind.HK
+            val isHk = symbol.market == MarketKind.HK
 
             // 成交额：A 股是万元，港股是元
             val amount = num(37)?.let { if (isHk) it else it * 10_000.0 } ?: 0.0
-            // 市值：亿
+            // 市值：亿（指数没有市值，这里会是 0）
             val floatCap = num(44)?.times(100_000_000.0)
             val totalCap = num(45)?.times(100_000_000.0)
 
             out.add(
                 Quote(
                     symbol = symbol,
-                    name = fields.getOrNull(1)?.trim().orEmpty().ifEmpty { symbol.code },
+                    name = unescapeUnicode(fields.getOrNull(1)?.trim().orEmpty()).ifEmpty { symbol.code },
                     price = price,
                     changeAmount = change,
                     changePercent = changePercent,
@@ -271,24 +276,45 @@ object Tencent : MarketDataProvider {
             if (parts.size < 5) return@mapNotNull null
             val marketToken = parts[0].lowercase()
             val type = parts[4]
-            if (!type.startsWith("GP")) return@mapNotNull null
-            val market = when (marketToken) {
-                "sh" -> MarketKind.SH
-                "sz" -> MarketKind.SZ
-                "bj" -> MarketKind.BJ
-                "hk" -> MarketKind.HK
-                else -> return@mapNotNull null
-            }
             val code = parts[1].trim()
             if (code.isEmpty()) return@mapNotNull null
-            val normalized = if (market == MarketKind.HK) code.padStart(5, '0') else code.padStart(6, '0')
+
+            // 腾讯的类型：GP-A/GP = 股票，ETF = 场内基金，ZS = 指数，LOF/QDII/LOF/QDII-LOF = 场外/场内基金，
+            // KJ = 开放式基金（没有实时行情，排除）。
+            val isIndex = type.startsWith("ZS")
+            val isEtfOrFund = type.startsWith("ETF") || type.contains("LOF") || type.contains("QDII") ||
+                type.startsWith("JJ") || type.startsWith("KJ")
+            val isStock = type.startsWith("GP")
+            if (!isIndex && !isEtfOrFund && !isStock) return@mapNotNull null
+            // 开放式基金（KJ）在腾讯没有实时行情，加进去也只能显示空白
+            if (type.startsWith("KJ") || marketToken == "jj") return@mapNotNull null
+
+            val market = when {
+                isIndex && marketToken == "hk" -> MarketKind.IDX
+                isIndex -> MarketKind.IDX
+                marketToken == "sh" -> MarketKind.SH
+                marketToken == "sz" -> MarketKind.SZ
+                marketToken == "bj" -> MarketKind.BJ
+                marketToken == "hk" -> MarketKind.HK
+                else -> return@mapNotNull null
+            }
+            // 港股指数代码是字母（HSI 等），不做补零
+            val normalized = when {
+                market == MarketKind.HK -> code.padStart(5, '0')
+                market == MarketKind.IDX && !code.all { it.isDigit() } -> code
+                else -> code.padStart(6, '0')
+            }
             SearchHit(
                 symbol = StockSymbol(normalized, market),
-                name = parts[2].trim(),
+                name = unescapeUnicode(parts[2].trim()),
                 pinyin = parts[3].trim(),
-                typeName = type,
-                marketLabel = market.label,
+                typeName = when {
+                    isIndex -> "指数"
+                    isEtfOrFund -> "基金"
+                    else -> "股票"
+                },
+                marketLabel = if (isIndex) "指数" else market.label,
             )
-        }.take(limit)
+        }.distinctBy { it.symbol.canonical + it.name }.take(limit)
     }
 }

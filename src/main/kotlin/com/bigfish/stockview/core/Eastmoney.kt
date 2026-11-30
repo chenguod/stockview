@@ -40,6 +40,9 @@ object Eastmoney : MarketDataProvider {
         if (symbols.isEmpty()) return emptyMap()
         val result = HashMap<String, Quote>()
         val failed = ArrayList<StockSymbol>()
+        // secid -> 请求方用的 canonical，保证返回结果按「请求的键」对齐
+        // （例：000001 指数是 1.000001、平安银行是 0.000001，光看返回的 f12/f13 会判错市场）
+        val keyBySecId = symbols.associateBy { it.emSecId }
         symbols.distinctBy { it.emSecId }.chunked(60).forEach { chunk ->
             val secids = chunk.joinToString(",") { it.emSecId }
             val url = "$PUSH2?ut=$UT&fltt=2&invt=2&fields=$QUOTE_FIELDS&secids=$secids"
@@ -52,7 +55,7 @@ object Eastmoney : MarketDataProvider {
                     else -> emptyList()
                 }
                 list.forEach itemLoop@{ item ->
-                    val quote = parseQuote(item) ?: return@itemLoop
+                    val quote = parseQuote(item, keyBySecId) ?: return@itemLoop
                     result[quote.symbol.canonical] = quote
                 }
                 chunk.forEach { s -> if (!result.containsKey(s.canonical)) failed.add(s) }
@@ -62,7 +65,7 @@ object Eastmoney : MarketDataProvider {
             }
         }
         // 兜底：快照接口(push2)被限流时，用同厂商的**分时接口**(push2his)取实时价。
-        // 两个是不同域名，实测限流只打快照，分时照常可用 → 港股照样实时。
+        // 两个是不同域名，但实测限流是 IP 级的，两者可能一起挂 —— 兜底只覆盖短窗口。
         failed.forEach { symbol ->
             val quote = snapshotViaTrends(symbol) ?: return@forEach
             result[quote.symbol.canonical] = quote
@@ -148,11 +151,12 @@ object Eastmoney : MarketDataProvider {
      */
     fun lookupByCode(symbol: StockSymbol): Quote? = quotes(listOf(symbol))[symbol.canonical]
 
-    private fun parseQuote(item: JsonValue): Quote? {
+    private fun parseQuote(item: JsonValue, keyBySecId: Map<String, StockSymbol>): Quote? {
         val code = item["f12"]?.asString() ?: return null
         val emMarket = item["f13"]?.asInt() ?: return null
-        val market = MarketKind.byEmMarket(emMarket, code)
-        val symbol = StockSymbol(code, market)
+        // 优先按「请求时的 secid」对齐；没有就用返回值推断
+        // （000001 在 f13=1 时是上证指数，在 f13=0 时是平安银行，只看返回值容易判错）
+        val symbol = keyBySecId["$emMarket.$code"] ?: StockSymbol(code, MarketKind.byEmMarket(emMarket, code))
         val price = item["f2"]?.numOrNull() ?: return null
         return Quote(
             symbol = symbol,

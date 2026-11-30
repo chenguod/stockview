@@ -407,11 +407,12 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
             "${Format.signed(quote.changeAmount)} (${Format.percent(quote.changePercent)})</b></font><br>" +
             "开 ${Format.price(quote.open)} 高 ${Format.price(quote.high)} 低 ${Format.price(quote.low)} " +
             "昨 ${Format.price(quote.prevClose)} | 量 ${Format.volume(quote.volume, quote.volumeUnit)} 额 ${Format.amount(quote.amount)} " +
+            // 指数没有换手率/量比/PE/PB/市值，这些字段东财返回 "-"，这里统一显示 "--"
             "换手 ${quote.turnoverRate?.let { String.format("%.2f%%", it) } ?: "--"} " +
             "量比 ${quote.volumeRatio?.let { String.format("%.2f", it) } ?: "--"} " +
             "PE ${quote.pe?.let { String.format("%.2f", it) } ?: "--"} " +
             "PB ${quote.pb?.let { String.format("%.2f", it) } ?: "--"} " +
-            "总市值 ${Format.marketCap(quote.totalCap)} " +
+            (if (quote.symbol.isIndex) "" else "总市值 ${Format.marketCap(quote.totalCap)} ") +
             "更新 ${Format.time(quote.updateTime)} " +
             "<font color='#8A8F99'>[${quote.source.label}]</font>" +
             lagNotice(quote) +

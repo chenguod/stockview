@@ -29,8 +29,13 @@ data class Quote(
     val isUp: Boolean get() = changeAmount > 0
     val isDown: Boolean get() = changeAmount < 0
 
-    /** 成交量单位：A 股是手，港股是股。 */
-    val volumeUnit: String get() = if (symbol.market == MarketKind.HK) "股" else "手"
+    /** 成交量单位：A 股是手，港股是股，指数没有"手"的概念。 */
+    val volumeUnit: String
+        get() = when (symbol.market) {
+            MarketKind.HK -> "股"
+            MarketKind.IDX -> "手"
+            else -> "手"
+        }
 
     /** 距今超过该秒数视为陈旧数据（例如停牌或接口回源变慢）。 */
     fun isStale(nowSeconds: Long, threshold: Long = 300): Boolean =

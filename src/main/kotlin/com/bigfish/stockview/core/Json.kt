@@ -188,3 +188,30 @@ fun JsonValue.numOrNull(): Double? {
     if (this is JsonValue.Str && value.trim() == "-") return null
     return asDouble()
 }
+
+/**
+ * 解码 `\uXXXX` 形式的 Unicode 转义。
+ *
+ * 腾讯 smartbox 的搜索结果是这个形式：
+ * `v_hint="sh~588080~\u79d1\u521b50ETF\u6613\u65b9\u8fbe~..."`，
+ * 不解码的话界面上会直接显示成 `\u79d1\u521b50ETF...`。
+ */
+fun unescapeUnicode(text: String): String {
+    if (!text.contains("\\u")) return text
+    val sb = StringBuilder(text.length)
+    var i = 0
+    while (i < text.length) {
+        if (i + 5 < text.length && text[i] == '\\' && text[i + 1] == 'u') {
+            val hex = text.substring(i + 2, i + 6)
+            val cp = hex.toIntOrNull(16)
+            if (cp != null) {
+                sb.append(cp.toChar())
+                i += 6
+                continue
+            }
+        }
+        sb.append(text[i])
+        i++
+    }
+    return sb.toString()
+}
