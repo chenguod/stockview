@@ -259,6 +259,20 @@ fun main() {
         check("成交额以亿显示", texts[StockTableModel.COL_AMOUNT] == "1.88亿")
         check("不足 1 亿的成交额回落成万", Format.amount(5_000_000.0) == "500.00万")
         check("极小成交额显示原值", Format.amount(3_800.0) == "3800")
+
+        // ---- 缺失行情时不能整行空白（「偶尔显示不出来」的根因）----
+        println("  --- 缺失行情时应当显示代码 + 占位符 ---")
+        val missingSym = StockSymbol.parse("601999")!!
+        model.setData(listOf(missingSym), emptyMap())   // 这一轮没取到这只
+        val codeText = render(0, 0, false) as? javax.swing.JLabel
+        check("缺失行情仍显示代码", codeText?.text == "601999.SH")
+        val nameText = render(0, 1, false) as? javax.swing.JLabel
+        check("缺失行情名称显示 --（不要空）", nameText?.text == "--")
+        val priceText2 = render(0, StockTableModel.COL_PRICE, false) as? javax.swing.JLabel
+        check("缺失行情价格显示 --（不要 NaN）", priceText2?.text == "--")
+
+        // 恢复原数据，避免影响后面的断言
+        model.setData(listOf(up, down), quotes)
     }
 
     println()

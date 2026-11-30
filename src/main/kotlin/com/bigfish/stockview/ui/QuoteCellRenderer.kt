@@ -33,7 +33,11 @@ class QuoteCellRenderer(private val model: StockTableModel) : DefaultTableCellRe
         val modelCol = table.convertColumnIndexToModel(column)
         val quote = model.quoteAt(modelRow)
         val text = when {
-            quote == null -> value?.toString() ?: ""
+            // 没行情时：代码照常显示，其余列显示 "--"（不要显示 "NaN"）
+            quote == null -> {
+                val raw = value
+                if (raw is Double && raw.isNaN()) "--" else (raw?.toString() ?: "")
+            }
             modelCol == 0 || modelCol == 1 -> value?.toString() ?: ""
             else -> StockTableModel.formatCell(quote, modelCol)
         }

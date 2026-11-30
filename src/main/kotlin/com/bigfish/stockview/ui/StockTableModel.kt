@@ -37,7 +37,13 @@ class StockTableModel : AbstractTableModel() {
     override fun isCellEditable(rowIndex: Int, columnIndex: Int): Boolean = false
 
     override fun getValueAt(rowIndex: Int, columnIndex: Int): Any {
-        val quote = quoteAt(rowIndex) ?: return ""
+        val symbol = symbols.getOrNull(rowIndex) ?: return ""
+        val quote = quotes[symbol.canonical]
+            // 没取到行情也要显示代码，否则整行空白，用户根本不知道是哪只标的出了问题
+            ?: return when (COLUMNS[columnIndex].type) {
+                ColumnType.TEXT -> if (columnIndex == 0) symbol.canonical else "--"
+                ColumnType.NUMBER -> Double.NaN
+            }
         return when (COLUMNS[columnIndex].type) {
             ColumnType.TEXT -> when (columnIndex) {
                 0 -> quote.symbol.canonical

@@ -141,6 +141,9 @@ class QuoteService : Disposable {
     fun setSymbols(symbols: List<StockSymbol>) {
         val settings = StockViewSettings.getInstance()
         settings.state.symbols = symbols.map { it.canonical }.toMutableList()
+        // 同时清掉已移出自选股的缓存，避免内存里残留一堆没用的行情
+        val keep = symbols.map { it.canonical }.toSet()
+        quotes = quotes.filterKeys { it in keep }
         refreshNow()
         notifyListeners()
     }
@@ -422,7 +425,13 @@ class QuoteService : Disposable {
         }
 
         if (usedSource != null) {
-            quotes = fetched
+            // 合并而不是整体替换：某只标的这一轮没取到（限流/单只解析失败）时，
+            // 保留它上一次的数据，不要让它变成空白行（数据时间戳会标出滞后）。
+            val prev = quotes
+            val merged = HashMap<String, Quote>(fetched.size + prev.size)
+            fetched.forEach { (k, v) -> merged[k] = v }
+            prev.forEach { (k, v) -> if (!merged.containsKey(k)) merged[k] = v }
+            quotes = merged
             activeSource = usedSource
             lastError = null
             stale = false
