@@ -16,6 +16,7 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.ListSelectionModel
@@ -84,9 +85,29 @@ class SymbolSearchDialog(private val project: Project) : DialogWrapper(project) 
         panel.border = JBUI.Borders.empty(4)
         panel.add(searchPanel, BorderLayout.NORTH)
 
+        // 常用指数快捷入口：指数代码容易输错（上证 000001 还会和深市平安银行撞码），直接点按钮最稳
+        val presetPanel = JPanel(FlowLayout(FlowLayout.LEFT, 4, 2))
+        presetPanel.add(JBLabel("常用指数"))
+        StockSymbol.PRESET_INDICES.forEach { (label, symbol) ->
+            presetPanel.add(JButton(label).apply {
+                toolTipText = "添加 $label（${symbol.canonical}）"
+                margin = JBUI.insets(1, 6)
+                addActionListener {
+                    selectedSymbol = symbol
+                    doOKAction()
+                }
+            })
+        }
+
+        val north = JPanel(BorderLayout())
+        north.add(searchPanel, BorderLayout.NORTH)
+        north.add(presetPanel, BorderLayout.SOUTH)
+        panel.remove(searchPanel)
+        panel.add(north, BorderLayout.NORTH)
+
         val tablePanel = JPanel(BorderLayout())
         tablePanel.add(resultTable, BorderLayout.CENTER)
-        tablePanel.preferredSize = Dimension(460, 240)
+        tablePanel.preferredSize = Dimension(520, 220)
         panel.add(tablePanel, BorderLayout.CENTER)
 
         val hint = JPanel(FlowLayout(FlowLayout.LEFT, 0, 2))

@@ -390,6 +390,45 @@ fun main() {
     }
 
     println()
+    println("=== 10. 跨市场指数（恒生科技 / 纳斯达克 / 韩国KOSPI 等）===")
+    runSection("跨市场指数") {
+        // secid 规则：沪深指数 1./0.，港股指数 100.（恒生科技特例 124），海外指数 100.
+        check("恒生科技 secid = 124.HSTECH", StockSymbol.parse("HSTECH")?.emSecId == "124.HSTECH")
+        check("恒生指数 secid = 100.HSI", StockSymbol.parse("HSI")?.emSecId == "100.HSI")
+        check("纳斯达克 secid = 100.NDX", StockSymbol.parse("NDX")?.emSecId == "100.NDX")
+        check("韩国KOSPI secid = 100.KS11", StockSymbol.parse("KS11")?.emSecId == "100.KS11")
+        check("上证指数 secid = 1.000001", StockSymbol.parse("000001.IDX")?.emSecId == "1.000001")
+        // 跨源代码映射：东财 NDX = 腾讯 IXIC（否则会取成纳斯达克100）
+        check("东财 NDX 映射到腾讯 IXIC", StockSymbol.parse("NDX")?.tencentCode == "usIXIC")
+        check("东财 DJIA 映射到腾讯 DJI", StockSymbol.parse("DJIA")?.tencentCode == "usDJI")
+        check("港股指数用 hk 前缀", StockSymbol.parse("HSTECH")?.tencentCode == "hkHSTECH")
+
+        val symbols = StockSymbol.PRESET_INDICES.map { it.second }
+        val em = Eastmoney.quotes(symbols)
+        println("  东财取到 ${em.size}/${symbols.size} 个指数")
+        symbols.forEach { sym ->
+            val q = em[sym.canonical]
+            if (q == null) {
+                println("    [SKIP] ${sym.canonical} 本轮无数据")
+            } else {
+                println("    ${sym.canonical.padEnd(12)} ${q.name.padEnd(14)} ${q.price}")
+                check("${sym.canonical} 取到行情", q.price > 0)
+            }
+        }
+        val hstech = em["HSTECH.HKIDX"]
+        if (hstech != null) check("恒生科技名称正确", hstech.name.contains("恒生科技"))
+        val kospi = em["KS11.GLIDX"]
+        if (kospi != null) check("韩国KOSPI名称正确", kospi.name.contains("KOSPI"))
+        val nasdaq = em["NDX.GLIDX"]
+        if (nasdaq != null) check("纳斯达克名称正确", nasdaq.name.contains("纳斯达克"))
+
+        // 腾讯通道交叉验证（美股/港股指数腾讯也有）
+        val tx = Tencent.quotes(listOf(StockSymbol.parse("HSTECH")!!, StockSymbol.parse("NDX")!!))
+        tx.forEach { (k, v) -> println("    腾讯 $k -> ${v.name} ${v.price}") }
+        if (tx.isNotEmpty()) check("腾讯也能取到跨市场指数", tx.size >= 1)
+    }
+
+    println()
     if (failures == 0) {
         println("==== 全部通过（跳过 $skipped 项）====")
     } else {

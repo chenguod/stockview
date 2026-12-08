@@ -10,14 +10,32 @@ enum class MarketKind(val emMarket: Int, val suffix: String, val label: String) 
     SZ(0, "SZ", "深"),
     BJ(0, "BJ", "北"),
     HK(116, "HK", "港"),
-    /** 指数：上证系列用 1.，深证系列用 0.，港股指数用 116.。 */
-    IDX(1, "IDX", "指数");
+
+    /** 沪深指数：上证系列 `1.000001`，深证系列 `0.399001`。 */
+    IDX(1, "IDX", "指数"),
+
+    /** 港股指数：恒生 `100.HSI`、国企 `100.HSCEI`，**恒生科技是特例 `124.HSTECH`**。 */
+    IDX_HK(100, "HKIDX", "港指"),
+
+    /** 海外指数：纳斯达克 `100.NDX`、道琼斯 `100.DJIA`、韩国KOSPI `100.KS11`、日经225 `100.N225` 等。 */
+    IDX_GL(100, "GLIDX", "海外");
 
     companion object {
         fun bySuffix(suffix: String): MarketKind? = values().firstOrNull { it.suffix.equals(suffix, true) }
 
+        /** 港股指数的代码集合（东财用 100 市场号表示它们）。 */
+        private val HK_INDEX_CODES = setOf("HSI", "HSCEI", "HSTECH", "HSCCI", "HSIGTR", "HSINTR")
+
+        /**
+         * 东财市场号 + 代码 -> 市场。
+         *
+         * 实测（2026-12-08）：100 既用于港股指数也用于海外指数，靠代码集合区分；
+         * 恒生科技是唯一用 124 的。
+         */
         fun byEmMarket(market: Int, code: String): MarketKind = when {
-            market == 116 -> if (code.all { it.isDigit() }) HK else IDX
+            market == 116 -> if (code.all { it.isDigit() }) HK else IDX_HK
+            market == 124 -> IDX_HK
+            market == 100 -> if (code.uppercase() in HK_INDEX_CODES) IDX_HK else IDX_GL
             // 沪市个股都是 6 开头；000xxx 出现在沪市（f13=1）只可能是上证系列指数
             market == 1 -> if (isIndexCode(code)) IDX else SH
             // 深市 399xxx 是指数
@@ -51,6 +69,9 @@ data class StockSymbol(val code: String, val market: MarketKind) {
     val emSecId: String
         get() = when (market) {
             MarketKind.IDX -> (if (code.startsWith("399")) 0 else 1).toString() + "." + code
+            // 恒生科技是东财里唯一用 124 市场号的指数
+            MarketKind.IDX_HK -> (if (code.uppercase() == "HSTECH") 124 else 100).toString() + "." + code
+            MarketKind.IDX_GL -> "100.$code"
             else -> "${market.emMarket}.$code"
         }
 
@@ -62,14 +83,50 @@ data class StockSymbol(val code: String, val market: MarketKind) {
             MarketKind.BJ -> "bj$code"
             MarketKind.HK -> "hk$code"
             MarketKind.IDX -> if (code.startsWith("399")) "sz$code" else "sh$code"
+            MarketKind.IDX_HK -> "hk$code"
+            // 东财与腾讯的海外指数代码不同：东财 NDX/DJIA/SPX = 腾讯 IXIC/DJI/INX
+            MarketKind.IDX_GL -> "us" + (TENCENT_INDEX_ALIAS[code.uppercase()] ?: code)
         }
 
     /** 成交量单位：指数没有"手"的概念，港股是股。 */
-    val isIndex: Boolean get() = market == MarketKind.IDX
+    val isIndex: Boolean
+        get() = market == MarketKind.IDX || market == MarketKind.IDX_HK || market == MarketKind.IDX_GL
 
     val display: String get() = "${market.label}${code}"
 
     companion object {
+        /**
+         * 东财与腾讯对同一个海外指数用的代码不同，必须映射，否则会取错指数：
+         * 东财 `100.NDX`（纳斯达克综合，23826）≠ 腾讯 `usNDX`（纳斯达克100，26454）。
+         */
+        val TENCENT_INDEX_ALIAS = mapOf(
+            "NDX" to "IXIC",
+            "DJIA" to "DJI",
+            "SPX" to "INX",
+        )
+
+        /**
+         * 常用指数预设（东财 secid，全部实测有行情）。
+         * 快捷按钮和「代码直查」都用这张表，避免手输容易错。
+         */
+        val PRESET_INDICES: List<Pair<String, StockSymbol>> = listOf(
+            "上证指数" to StockSymbol("000001", MarketKind.IDX),
+            "深证成指" to StockSymbol("399001", MarketKind.IDX),
+            "创业板指" to StockSymbol("399006", MarketKind.IDX),
+            "科创50" to StockSymbol("000688", MarketKind.IDX),
+            "沪深300" to StockSymbol("000300", MarketKind.IDX),
+            "恒生指数" to StockSymbol("HSI", MarketKind.IDX_HK),
+            "恒生科技" to StockSymbol("HSTECH", MarketKind.IDX_HK),
+            "国企指数" to StockSymbol("HSCEI", MarketKind.IDX_HK),
+            "纳斯达克" to StockSymbol("NDX", MarketKind.IDX_GL),
+            "道琼斯" to StockSymbol("DJIA", MarketKind.IDX_GL),
+            "标普500" to StockSymbol("SPX", MarketKind.IDX_GL),
+            "韩国KOSPI" to StockSymbol("KS11", MarketKind.IDX_GL),
+            "日经225" to StockSymbol("N225", MarketKind.IDX_GL),
+            "德国DAX30" to StockSymbol("GDAXI", MarketKind.IDX_GL),
+            "英国富时100" to StockSymbol("FTSE", MarketKind.IDX_GL),
+        )
+
         /**
          * 解析用户输入。支持：
          *   600519 / sh600519 / 600519.SH / SH.600519 -> 沪
@@ -78,6 +135,8 @@ data class StockSymbol(val code: String, val market: MarketKind) {
          *   00700 / hk00700 / 0700                     -> 港（自动补 5 位）
          *   000001.IDX / sh000001                      -> 上证指数
          *   399001.IDX                                 -> 深证成指
+         *   HSI / HSTECH / HSCEI（字母代码）           -> 港股指数
+         *   NDX / DJIA / SPX / KS11 / N225（字母代码） -> 海外指数
          *
          * 裸 6 位 000xxx 会被当成深市股票（000001 = 平安银行），
          * 要取上证指数请用 000001.IDX 或 sh000001。
@@ -86,7 +145,7 @@ data class StockSymbol(val code: String, val market: MarketKind) {
             val raw = input.trim().uppercase().replace(" ", "")
             if (raw.isEmpty()) return null
 
-            // 带后缀或前缀的写法：600519.SH / SH.600519 / 000001.IDX
+            // 带后缀或前缀的写法：600519.SH / SH.600519 / 000001.IDX / HSI.HKIDX
             val dot = raw.indexOf('.')
             if (dot > 0) {
                 val head = raw.substring(0, dot)
@@ -119,6 +178,28 @@ data class StockSymbol(val code: String, val market: MarketKind) {
                 }
             }
 
+            // 纯 ASCII 字母代码 = 指数：HSI / HSTECH / NDX / KS11 / N225 …
+            // 必须放在前缀判断之后，且只认 ASCII（Char.isLetter() 对中文也返回 true）
+            if (raw.all { it in 'A'..'Z' }) {
+                PRESET_INDICES.firstOrNull { it.second.code.equals(raw, true) }?.let { return it.second }
+                return if (raw.startsWith("HS")) {
+                    StockSymbol(raw, MarketKind.IDX_HK)
+                } else {
+                    StockSymbol(raw, MarketKind.IDX_GL)
+                }
+            }
+
+            // 指数代码是「ASCII 字母 + 数字」混合：HSI / HSTECH / NDX / KS11 / N225 / SENSEX …
+            // 放在前缀与纯数字判断之后，且必须排除中文（Char.isLetter() 对中文也返回 true）
+            if (raw.isNotEmpty() && raw.all { it in 'A'..'Z' || it in '0'..'9' } && raw.any { it in 'A'..'Z' }) {
+                PRESET_INDICES.firstOrNull { it.second.code.equals(raw, true) }?.let { return it.second }
+                return if (raw.startsWith("HS")) {
+                    StockSymbol(raw, MarketKind.IDX_HK)
+                } else {
+                    StockSymbol(raw, MarketKind.IDX_GL)
+                }
+            }
+
             val digits = raw.filter { it.isDigit() }
             if (digits.isEmpty()) return null
             return when {
@@ -131,6 +212,11 @@ data class StockSymbol(val code: String, val market: MarketKind) {
         }
 
         private fun build(code: String, market: MarketKind): StockSymbol? {
+            // 指数的代码可能是字母（HSI / NDX / KS11），不能过滤成数字
+            if (market == MarketKind.IDX_HK || market == MarketKind.IDX_GL) {
+                val clean = code.trim().uppercase()
+                return if (clean.isEmpty()) null else StockSymbol(clean, market)
+            }
             val digits = code.filter { it.isDigit() }
             if (digits.isEmpty()) return null
             val normalized = when (market) {

@@ -240,15 +240,33 @@ object Eastmoney : MarketDataProvider {
             val code = item["Code"]?.asString() ?: return@mapNotNull null
             val mktNum = item["MktNum"]?.asInt() ?: return@mapNotNull null
             val classify = item["Classify"]?.asString() ?: ""
-            if (classify.contains("US") || classify.contains("Fund") || classify.contains("Index")) {
+            // 只排除美股个股（105/106/107/185 等市场号本来也映射不了）；
+            // 指数与场内基金要保留，之前把 Index/Fund 一起过滤掉正是搜不到 ETF 的原因之一
+            if (classify.contains("US")) {
                 return@mapNotNull null
             }
             val market = when (mktNum) {
                 116 -> MarketKind.HK
-                1 -> MarketKind.SH
-                else -> if (isBeijing(code)) MarketKind.BJ else MarketKind.SZ
+                124 -> MarketKind.IDX_HK
+                // 100 既可能是港股指数（HSI/HSCEI）也可能是海外指数（NDX/KS11），靠代码区分
+                100 -> if (code.uppercase() in setOf("HSI", "HSCEI", "HSTECH", "HSCCI", "HSIGTR", "HSINTR")) {
+                    MarketKind.IDX_HK
+                } else {
+                    MarketKind.IDX_GL
+                }
+                1 -> if (isIndexCode(code)) MarketKind.IDX else MarketKind.SH
+                else -> when {
+                    mktNum != 0 -> return@mapNotNull null   // 105/106/107/177/185 等美股/韩股市场跳过
+                    isBeijing(code) -> MarketKind.BJ
+                    code.startsWith("399") -> MarketKind.IDX
+                    else -> MarketKind.SZ
+                }
             }
-            val normalized = if (market == MarketKind.HK) code.padStart(5, '0') else code.padStart(6, '0')
+            val normalized = when (market) {
+                MarketKind.HK -> code.padStart(5, '0')
+                MarketKind.IDX_HK, MarketKind.IDX_GL -> code.uppercase()
+                else -> code.padStart(6, '0')
+            }
             SearchHit(
                 symbol = StockSymbol(normalized, market),
                 name = item["Name"]?.asString() ?: code,

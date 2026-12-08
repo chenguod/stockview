@@ -290,18 +290,21 @@ object Tencent : MarketDataProvider {
             if (type.startsWith("KJ") || marketToken == "jj") return@mapNotNull null
 
             val market = when {
-                isIndex && marketToken == "hk" -> MarketKind.IDX
-                isIndex -> MarketKind.IDX
+                // 指数优先判市场：us + ZS = 海外指数，hk + ZS = 港股指数，
+                // sh/sz + ZS = 沪深指数（统一成 IDX，避免 000001.SH 与预设的 000001.IDX 撞键）
+                isIndex && marketToken == "us" -> MarketKind.IDX_GL
+                isIndex && marketToken == "hk" -> MarketKind.IDX_HK
+                isIndex && (marketToken == "sh" || marketToken == "sz") -> MarketKind.IDX
                 marketToken == "sh" -> MarketKind.SH
                 marketToken == "sz" -> MarketKind.SZ
                 marketToken == "bj" -> MarketKind.BJ
                 marketToken == "hk" -> MarketKind.HK
                 else -> return@mapNotNull null
             }
-            // 港股指数代码是字母（HSI 等），不做补零
+            // 港股指数 / 海外指数的代码是字母（HSI / IXIC / DJI），不做补零
             val normalized = when {
                 market == MarketKind.HK -> code.padStart(5, '0')
-                market == MarketKind.IDX && !code.all { it.isDigit() } -> code
+                market == MarketKind.IDX_HK || market == MarketKind.IDX_GL -> code.uppercase().removePrefix(".")
                 else -> code.padStart(6, '0')
             }
             SearchHit(
