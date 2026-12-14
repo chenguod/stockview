@@ -82,7 +82,21 @@ class QuoteService : Disposable {
     fun start() {
         if (!started.compareAndSet(false, true)) return
         applyRuntimeSettings()
+        ensureSeeded()
         schedule(0L)
+    }
+
+    /**
+     * 首次安装（或自选股为空）时预置一批通用标的，避免新用户打开只看到一行。
+     * 老用户升级不会被打扰：symbols 非空就只标记 seeded。
+     */
+    private fun ensureSeeded() {
+        val state = StockViewSettings.getInstance().state
+        if (state.seeded) return
+        state.seeded = true
+        if (state.symbols.isEmpty()) {
+            state.symbols = StockSymbol.DEFAULT_WATCHLIST.map { it.canonical }.toMutableList()
+        }
     }
 
     /** 把设置里的 cookie / 代理 / CLI 路径应用到运行时。 */
@@ -94,6 +108,7 @@ class QuoteService : Disposable {
         Http.proxyPort = state.proxyPort
         if (state.hengshengCliPath.isNotBlank()) {
             HengshengLocal.cliPath = state.hengshengCliPath
+            HengshengLocal.resetCliProbe()
         }
     }
 
