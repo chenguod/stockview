@@ -49,7 +49,38 @@ object HengshengLocal : MarketDataProvider {
     @Volatile
     var cliPath: String = locateCli()
 
-    fun isAvailable(): Boolean = System.currentTimeMillis() >= hostUnavailableUntil
+    /** 探测过一次 CLI 是否存在；不存在就永久停用，避免每次选股都白试一次子进程。 */
+    @Volatile
+    private var cliProbed: Boolean = false
+
+    @Volatile
+    private var cliPresent: Boolean = false
+
+    @Volatile
+    private var disabled: Boolean = false
+
+    fun isAvailable(): Boolean {
+        if (disabled) return false
+        if (System.currentTimeMillis() < hostUnavailableUntil) return false
+        if (!cliProbed) {
+            val candidate = java.io.File(cliPath)
+            cliPresent = candidate.isFile || (cliPath.contains(java.io.File.separator) && candidate.exists())
+            cliProbed = true
+            if (!cliPresent) {
+                // 别人的机器上没有 mcode-tools，直接永久停用（静默降级到公网源）
+                disabled = true
+                return false
+            }
+        }
+        return cliPresent
+    }
+
+    /** 设置里改了 CLI 路径后重新探测。 */
+    fun resetCliProbe() {
+        cliProbed = false
+        cliPresent = false
+        disabled = false
+    }
 
     private fun locateCli(): String {
         val candidates = listOf(
