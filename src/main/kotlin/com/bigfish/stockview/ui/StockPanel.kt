@@ -408,8 +408,8 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
                 "24h 合约额 ${Coinglass.formatVolumeUsd(quote.amount)} USD | " +
                 "市值 ${Format.marketCap(quote.totalCap)} USD " +
                 (quote.volumeRatio?.let { "| 资金费率 ${String.format("%.4f%%", it)} " } ?: "") +
-                "<br><font color='#8A8F99'>7×24 场外定价 · 更新 ${Format.time(quote.updateTime)} · " +
-                "[${quote.source.label}]</font>" +
+                "<br><font color='#8A8F99'>7×24 场外定价 · 数据时间 ${Format.time(quote.updateTime)} " +
+                "· [${quote.source.label}，源头约 5 分钟粒度]</font>" +
                 lagNotice(quote) +
                 "</html>"
             return
