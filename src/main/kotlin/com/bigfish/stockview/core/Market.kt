@@ -140,6 +140,16 @@ data class StockSymbol(val code: String, val market: MarketKind) {
             "英国富时100" to StockSymbol("FTSE", MarketKind.IDX_GL),
         )
 
+        /** 首次安装时的默认自选股（通用标的，不含任何个人信息）。 */
+        val DEFAULT_WATCHLIST: List<StockSymbol> = listOf(
+            StockSymbol("000001", MarketKind.IDX),   // 上证指数
+            StockSymbol("399001", MarketKind.IDX),   // 深证成指
+            StockSymbol("600519", MarketKind.SH),    // 贵州茅台
+            StockSymbol("00700", MarketKind.HK),     // 腾讯控股
+            StockSymbol("588080", MarketKind.SH),    // 科创50ETF
+            StockSymbol("NDX", MarketKind.IDX_GL),   // 纳斯达克
+        )
+
         /**
          * 解析用户输入。支持：
          *   600519 / sh600519 / 600519.SH / SH.600519 -> 沪
