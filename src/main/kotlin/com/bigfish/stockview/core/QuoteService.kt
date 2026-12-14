@@ -55,6 +55,10 @@ class QuoteService : Disposable {
     @Volatile
     private var eastmoneyCooldownUntil: Long = 0L
 
+    /** 场外定价上次刷新时间（慢通道，45 秒一次）。 */
+    @Volatile
+    private var lastOffExchangeAt: Long = 0L
+
     fun interface QuoteListener {
         fun onQuotesUpdated(service: QuoteService)
     }
@@ -62,6 +66,9 @@ class QuoteService : Disposable {
     private companion object {
         /** 搜索的整体时间预算（毫秒），超时就用已经回来的结果。 */
         const val SEARCH_BUDGET_MS = 3_500L
+
+        /** 场外定价（CoinGlass 页面）刷新间隔：页面 219KB / 约 4 秒，不能跟 3 秒轮询。 */
+        const val OFF_EXCHANGE_INTERVAL_MS = 45_000L
     }
 
     fun addListener(listener: QuoteListener) {
@@ -107,7 +114,12 @@ class QuoteService : Disposable {
 
     fun symbols(): List<StockSymbol> {
         val raw = StockViewSettings.getInstance().state.symbols
-        return raw.mapNotNull { StockSymbol.parse(it) }
+        val list = raw.mapNotNull { StockSymbol.parse(it) }.toMutableList()
+        // 固定标的：MiniMax 场外定价（CoinGlass）。港股收盘后仍有 7×24 定价参考，删不掉。
+        if (list.none { it.market == MarketKind.CG }) {
+            list.add(Coinglass.MINIMAX)
+        }
+        return list
     }
 
     fun quote(symbol: StockSymbol): Quote? = quotes[symbol.canonical]
@@ -156,6 +168,8 @@ class QuoteService : Disposable {
     }
 
     fun removeSymbol(symbol: StockSymbol) {
+        // 固定标的不可删
+        if (symbol.market == MarketKind.CG) return
         setSymbols(symbols().filterNot { it.canonical == symbol.canonical })
     }
 
@@ -380,7 +394,11 @@ class QuoteService : Disposable {
     }
 
     private fun poll() {
-        val symbols = symbols()
+        val all = symbols()
+        // 场外定价是慢通道（页面 219KB / 约 4 秒），单独按 45 秒节奏刷，不占用主轮询
+        refreshOffExchangeIfDue(all)
+
+        val symbols = all.filter { it.market != MarketKind.CG }
         if (symbols.isEmpty()) {
             lastUpdatedAt = System.currentTimeMillis() / 1000
             consecutiveFailures = 0
@@ -444,6 +462,26 @@ class QuoteService : Disposable {
         }
         notifyListeners()
         schedule(nextDelayMs())
+    }
+
+    /**
+     * 场外定价慢通道：CoinGlass 页面 219KB / 约 4 秒，按 45 秒节奏单独刷，
+     * 直接合并进 quotes（与主轮询串行在同一线程，无并发问题）。
+     */
+    private fun refreshOffExchangeIfDue(all: List<StockSymbol>) {
+        val cgSymbols = all.filter { it.market == MarketKind.CG }
+        if (cgSymbols.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastOffExchangeAt < OFF_EXCHANGE_INTERVAL_MS) return
+        lastOffExchangeAt = now
+        try {
+            val fetched = Coinglass.quotes(cgSymbols)
+            if (fetched.isNotEmpty()) {
+                quotes = quotes + fetched
+            }
+        } catch (e: Exception) {
+            log.debug("场外定价刷新失败", e)
+        }
     }
 
     private fun nextDelayMs(): Long {
