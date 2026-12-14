@@ -6,6 +6,7 @@ import com.bigfish.stockview.core.Eastmoney
 import com.bigfish.stockview.core.Format
 import com.bigfish.stockview.core.HengshengLocal
 import com.bigfish.stockview.core.Http
+import com.bigfish.stockview.core.Hyperliquid
 import com.bigfish.stockview.core.MarketKind
 import com.bigfish.stockview.core.Quote
 import com.bigfish.stockview.core.QuoteSource
@@ -507,6 +508,37 @@ fun main() {
         check("行情主源是公网 HTTP（无需 key）", QuoteSource.EASTMONEY.homepage.startsWith("https://"))
         check("备用源是公网 HTTP（无需 key）", QuoteSource.TENCENT.homepage.startsWith("https://"))
         check("场外源是公网页面（无需 key）", QuoteSource.COINGLASS.homepage.startsWith("https://"))
+    }
+
+    println()
+    println("=== 13. 场外实时源（Hyperliquid）vs CoinGlass 页面 ===")
+    runSection("实时源") {
+        val t0 = System.currentTimeMillis()
+        val hl = Hyperliquid.quotes(listOf(Coinglass.MINIMAX))
+        val hlMs = System.currentTimeMillis() - t0
+        val q = hl[Coinglass.MINIMAX.canonical]
+        if (q == null) {
+            println("  [SKIP] Hyperliquid 本轮不可用，跳过")
+            skipped++
+        } else {
+            println("  Hyperliquid: ${q.name}  价格=${q.price} USD  ${Format.percent(q.changePercent)}  昨收=${q.prevClose}")
+            println("  24h合约额=${Format.amount(q.amount)}  资金费率=${q.volumeRatio?.let { String.format("%.4f%%", it) }}  耗时=${hlMs}ms  来源=${q.source.label}")
+            check("Hyperliquid 取到价格", q.price > 0)
+            check("价格量级合理（对得上港股）", q.price in 5.0..200.0)
+            check("带得出昨收与涨跌幅", q.prevClose > 0 && q.changePercent != 0.0)
+            check("来源标记是 Hyperliquid", q.source == QuoteSource.HYPERLIQUID)
+            check("响应够快（< 8s）", hlMs < 8000)
+
+            // 和 CoinGlass 页面快照对照（页面是 5~6 分钟粒度，两者允许有差异，但不应数量级不同）
+            val cg = Coinglass.quotes(listOf(Coinglass.MINIMAX))[Coinglass.MINIMAX.canonical]
+            if (cg != null) {
+                val diff = kotlin.math.abs(q.price - cg.price) / cg.price * 100
+                println("  对照 CoinGlass 页面: ${cg.price} USD（数据时间 ${Format.time(cg.updateTime)}），差 ${String.format("%.2f", diff)}%")
+                check("两个源价差 < 5%（应基本一致）", diff < 5.0)
+            } else {
+                println("  [SKIP] CoinGlass 本轮不可用，跳过对照")
+            }
+        }
     }
 
     println()
