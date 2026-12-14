@@ -1,6 +1,7 @@
 package com.bigfish.stockview.smoke
 
 import com.bigfish.stockview.core.Candle
+import com.bigfish.stockview.core.Coinglass
 import com.bigfish.stockview.core.Eastmoney
 import com.bigfish.stockview.core.Format
 import com.bigfish.stockview.core.HengshengLocal
@@ -426,6 +427,47 @@ fun main() {
         val tx = Tencent.quotes(listOf(StockSymbol.parse("HSTECH")!!, StockSymbol.parse("NDX")!!))
         tx.forEach { (k, v) -> println("    腾讯 $k -> ${v.name} ${v.price}") }
         if (tx.isNotEmpty()) check("腾讯也能取到跨市场指数", tx.size >= 1)
+    }
+
+    println()
+    println("=== 11. 场外定价（CoinGlass MINIMAX，固定标的）===")
+    runSection("场外定价") {
+        val sym = Coinglass.MINIMAX
+        check("固定标的是 MINIMAX.CG", sym.canonical == "MINIMAX.CG")
+        check("固定标的不走东财", sym.emSecId.isEmpty())
+        check("固定标的不走腾讯", sym.tencentCode.isEmpty())
+
+        val t0 = System.currentTimeMillis()
+        val map = Coinglass.quotes(listOf(sym))
+        val ms = System.currentTimeMillis() - t0
+        val q = map[sym.canonical]
+        if (q == null) {
+            println("  [SKIP] CoinGlass 本轮抓取失败（网络/站点结构变化），跳过")
+            skipped++
+        } else {
+            println("  抓取耗时 ${ms}ms")
+            println("  ${q.name}  价格=${q.price} USD  24h=${Format.percent(q.changePercent)}")
+            println("  24h高/低=${q.high}/${q.low}  昨收(反推)=${String.format("%.2f", q.prevClose)}")
+            println("  24h合约额=${Coinglass.formatVolumeUsd(q.amount)} USD  市值=${Format.marketCap(q.totalCap)}")
+            println("  数据时间=${Format.time(q.updateTime)}  来源=${q.source.label}")
+            check("场外价格 > 0", q.price > 0)
+            check("场外价格是美元量级（1~1000）", q.price in 1.0..1000.0)
+            check("24h 涨跌幅合理", q.changePercent in -50.0..50.0)
+            check("带得出 24h 高低", q.high > 0 && q.low > 0 && q.high >= q.low)
+            check("数据时间是最近的（< 2 小时）", Format.lagSeconds(q.updateTime) < 7200)
+            check("来源标记正确", q.source == QuoteSource.COINGLASS)
+            check("抓取耗时在可接受范围（< 20s）", ms < 20_000)
+            // 和港股正股的量级对照（29.6 USD × ~7.6 ≈ 225 HKD）
+            val hk = Eastmoney.quotes(listOf(StockSymbol.parse("00100")!!))["00100.HK"]
+            if (hk != null) {
+                val impliedHkd = q.price * 7.6
+                println("  换算对照：场外 ${q.price} USD × 7.6 ≈ ${String.format("%.1f", impliedHkd)} HKD vs 00100.HK ${hk.price} HKD")
+                val diffPct = kotlin.math.abs(impliedHkd - hk.price) / hk.price * 100
+                check("场外与正股价差 < 15%（正常溢价范围）", diffPct < 15)
+            } else {
+                println("  [SKIP] 00100.HK 本轮无数据，跳过价差对照")
+            }
+        }
     }
 
     println()
