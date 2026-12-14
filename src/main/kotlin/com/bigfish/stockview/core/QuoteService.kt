@@ -55,9 +55,17 @@ class QuoteService : Disposable {
     @Volatile
     private var eastmoneyCooldownUntil: Long = 0L
 
-    /** 场外定价上次刷新时间（慢通道，45 秒一次）。 */
+    /** 场外定价上次刷新时间（慢通道，自适应 60~180 秒）。 */
     @Volatile
     private var lastOffExchangeAt: Long = 0L
+
+    /** 上次抓到的场外数据时间戳，用于判断源头有没有更新。 */
+    @Volatile
+    private var lastOffExchangeDataAt: Long = 0L
+
+    /** 当前生效的场外刷新间隔。 */
+    @Volatile
+    private var offExchangeIntervalMs: Long = 60_000L
 
     fun interface QuoteListener {
         fun onQuotesUpdated(service: QuoteService)
@@ -67,8 +75,11 @@ class QuoteService : Disposable {
         /** 搜索的整体时间预算（毫秒），超时就用已经回来的结果。 */
         const val SEARCH_BUDGET_MS = 3_500L
 
-        /** 场外定价（CoinGlass 页面）刷新间隔：页面 219KB / 约 4 秒，不能跟 3 秒轮询。 */
-        const val OFF_EXCHANGE_INTERVAL_MS = 45_000L
+        /** 场外定价：数据更新了就 60 秒后再看（CoinGlass 页面本身约 5~6 分钟粒度）。 */
+        const val OFF_EXCHANGE_MIN_INTERVAL_MS = 60_000L
+
+        /** 场外定价：数据没更新就拉长到 180 秒，别白抓 219KB。 */
+        const val OFF_EXCHANGE_MAX_INTERVAL_MS = 180_000L
     }
 
     fun addListener(listener: QuoteListener) {
@@ -480,20 +491,31 @@ class QuoteService : Disposable {
     }
 
     /**
-     * 场外定价慢通道：CoinGlass 页面 219KB / 约 4 秒，按 45 秒节奏单独刷，
-     * 直接合并进 quotes（与主轮询串行在同一线程，无并发问题）。
+     * 场外定价慢通道。
+     *
+     * 实测（2026-12-14）：CoinGlass 币种页的服务端快照**每 5~6 分钟才更新一次**
+     * ——连续三次抓取 `updateTime` 都卡在同一秒，第四次才跳 5.5 分钟。
+     * 所以策略是自适应的：
+     *  - 数据更新了 → 60 秒后再看；
+     *  - 数据没变   → 拉长到 180 秒，别每 60 秒白抓 219KB。
      */
     private fun refreshOffExchangeIfDue(all: List<StockSymbol>) {
         val cgSymbols = all.filter { it.market == MarketKind.CG }
         if (cgSymbols.isEmpty()) return
         val now = System.currentTimeMillis()
-        if (now - lastOffExchangeAt < OFF_EXCHANGE_INTERVAL_MS) return
+        if (now - lastOffExchangeAt < offExchangeIntervalMs) return
         lastOffExchangeAt = now
         try {
             val fetched = Coinglass.quotes(cgSymbols)
-            if (fetched.isNotEmpty()) {
-                quotes = quotes + fetched
+            if (fetched.isEmpty()) return
+            quotes = quotes + fetched
+            val dataAt = fetched.values.first().updateTime
+            offExchangeIntervalMs = if (dataAt > lastOffExchangeDataAt) {
+                OFF_EXCHANGE_MIN_INTERVAL_MS
+            } else {
+                OFF_EXCHANGE_MAX_INTERVAL_MS
             }
+            if (dataAt > lastOffExchangeDataAt) lastOffExchangeDataAt = dataAt
         } catch (e: Exception) {
             log.debug("场外定价刷新失败", e)
         }
