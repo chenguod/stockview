@@ -142,6 +142,41 @@ object Http {
         }
     }
 
+    /** POST JSON（Hyperliquid 的 API 只接受 POST）。 */
+    fun postJson(url: String, body: String, retries: Int = 2, referer: String? = null): String {
+        val target = URL(url)
+        var lastError: Exception? = null
+        repeat(retries + 1) { attempt ->
+            try {
+                val proxy = resolveProxy(target)
+                val conn = (if (proxy != null) target.openConnection(proxy) else target.openConnection()) as HttpURLConnection
+                try {
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = CONNECT_TIMEOUT_MS
+                    conn.readTimeout = READ_TIMEOUT_MS
+                    conn.doOutput = true
+                    conn.setRequestProperty("User-Agent", USER_AGENT)
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("Accept", "application/json")
+                    conn.setRequestProperty("Connection", "close")
+                    referer?.let { conn.setRequestProperty("Referer", it) }
+                    conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        throw IllegalStateException("HTTP $code ${readAll(conn.errorStream, StandardCharsets.UTF_8).take(160)}")
+                    }
+                    return readAll(conn.inputStream, StandardCharsets.UTF_8)
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt < retries) Thread.sleep(300L * (attempt + 1))
+            }
+        }
+        throw IllegalStateException("POST failed: $url", lastError)
+    }
+
     /**
      * 当前要带上的 cookie：只有用户显式配置的才带。
      *
