@@ -4,6 +4,7 @@ import com.bigfish.stockview.core.Coinglass
 import com.bigfish.stockview.core.Format
 import com.bigfish.stockview.core.MarketKind
 import com.bigfish.stockview.core.Quote
+import com.bigfish.stockview.core.QuoteSource
 import com.bigfish.stockview.core.QuoteService
 import com.bigfish.stockview.core.StockSymbol
 import com.bigfish.stockview.core.TradingSession
@@ -408,8 +409,10 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
                 "24h 合约额 ${Coinglass.formatVolumeUsd(quote.amount)} USD | " +
                 "市值 ${Format.marketCap(quote.totalCap)} USD " +
                 (quote.volumeRatio?.let { "| 资金费率 ${String.format("%.4f%%", it)} " } ?: "") +
-                "<br><font color='#8A8F99'>7×24 场外定价 · 数据时间 ${Format.time(quote.updateTime)} " +
-                "· [${quote.source.label}，源头约 5 分钟粒度]</font>" +
+                "<br><font color='#8A8F99'>7×24 场外定价 · 数据时间 ${Format.time(quote.updateTime)} · " +
+                "[${quote.source.label}" +
+                (if (quote.source == QuoteSource.HYPERLIQUID) "，15 秒级]" else "，约 5 分钟粒度]") +
+                "</font>" +
                 lagNotice(quote) +
                 "</html>"
             return
