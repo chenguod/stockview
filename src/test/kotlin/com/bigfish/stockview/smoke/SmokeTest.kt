@@ -471,6 +471,45 @@ fun main() {
     }
 
     println()
+    println("=== 12. 第三方机器兼容性（别人装上能不能用）===")
+    runSection("第三方兼容") {
+        // A) 恒生通道：别人机器上没有 mcode-tools，必须静默停用、不能报错或卡住
+        val original = HengshengLocal.cliPath
+        HengshengLocal.cliPath = "C:/definitely/not/exists/mcode-tools.cmd"
+        HengshengLocal.resetCliProbe()
+        val t0 = System.currentTimeMillis()
+        val available = HengshengLocal.isAvailable()
+        val probeMs = System.currentTimeMillis() - t0
+        val aborted = try {
+            HengshengLocal.quotes(listOf(StockSymbol.parse("600519")!!))
+        } catch (e: Exception) {
+            null
+        }
+        println("  恒生不可用时：isAvailable=$available  探测耗时=${probeMs}ms  返回=${aborted?.size ?: "异常"}")
+        check("CLI 不存在时恒生被停用", !available)
+        check("探测是瞬时的（< 500ms，不能卡用户）", probeMs < 500)
+        check("停用后调用返回空而不是抛异常", aborted != null && aborted.isEmpty())
+        // 恢复
+        HengshengLocal.cliPath = original
+        HengshengLocal.resetCliProbe()
+
+        // B) 默认自选股：新装用户要有东西可看
+        check("默认自选股 >= 4 只", StockSymbol.DEFAULT_WATCHLIST.size >= 4)
+        check("默认自选股不含场外定价（那是固定标的）",
+            StockSymbol.DEFAULT_WATCHLIST.none { it.market == MarketKind.CG })
+        println("  默认自选股: " + StockSymbol.DEFAULT_WATCHLIST.joinToString { it.canonical })
+
+        // C) 固定标的必须始终在列表里（用户删不掉）
+        val pinned = Coinglass.MINIMAX
+        check("固定标的 MINIMAX.CG 定义正确", pinned.canonical == "MINIMAX.CG")
+
+        // D) 只依赖平台 API，不依赖本机任何私有路径
+        check("行情主源是公网 HTTP（无需 key）", QuoteSource.EASTMONEY.homepage.startsWith("https://"))
+        check("备用源是公网 HTTP（无需 key）", QuoteSource.TENCENT.homepage.startsWith("https://"))
+        check("场外源是公网页面（无需 key）", QuoteSource.COINGLASS.homepage.startsWith("https://"))
+    }
+
+    println()
     if (failures == 0) {
         println("==== 全部通过（跳过 $skipped 项）====")
     } else {
