@@ -58,6 +58,10 @@ class StockViewSettings : PersistentStateComponent<StockViewSettings.State> {
 
         @JvmField
         var proxyPort: Int = 0
+
+        /** 是否已初始化过默认自选股（老用户升级不会被打扰）。 */
+        @JvmField
+        var seeded: Boolean = false
     }
 
     private var state = State()
