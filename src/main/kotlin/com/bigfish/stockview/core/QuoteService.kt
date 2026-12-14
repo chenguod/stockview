@@ -55,17 +55,18 @@ class QuoteService : Disposable {
     @Volatile
     private var eastmoneyCooldownUntil: Long = 0L
 
-    /** 场外定价上次刷新时间（慢通道，自适应 60~180 秒）。 */
+    /** 场外实时源（Hyperliquid）上次刷新时间。 */
     @Volatile
-    private var lastOffExchangeAt: Long = 0L
+    private var lastFastOffExchangeAt: Long = 0L
 
-    /** 上次抓到的场外数据时间戳，用于判断源头有没有更新。 */
+    /** 场外慢源（CoinGlass，补高低/市值）上次刷新时间。 */
     @Volatile
-    private var lastOffExchangeDataAt: Long = 0L
+    private var lastSlowOffExchangeAt: Long = 0L
 
-    /** 当前生效的场外刷新间隔。 */
+    /** 实时源是否可用（可用时界面上标"实时"）。 */
     @Volatile
-    private var offExchangeIntervalMs: Long = 60_000L
+    var offExchangeLive: Boolean = false
+        private set
 
     fun interface QuoteListener {
         fun onQuotesUpdated(service: QuoteService)
@@ -75,11 +76,11 @@ class QuoteService : Disposable {
         /** 搜索的整体时间预算（毫秒），超时就用已经回来的结果。 */
         const val SEARCH_BUDGET_MS = 3_500L
 
-        /** 场外定价：数据更新了就 60 秒后再看（CoinGlass 页面本身约 5~6 分钟粒度）。 */
-        const val OFF_EXCHANGE_MIN_INTERVAL_MS = 60_000L
+        /** 场外实时源（Hyperliquid，69KB/1.2s）：15 秒一次。 */
+        const val OFF_EXCHANGE_FAST_MS = 15_000L
 
-        /** 场外定价：数据没更新就拉长到 180 秒，别白抓 219KB。 */
-        const val OFF_EXCHANGE_MAX_INTERVAL_MS = 180_000L
+        /** 场外慢源（CoinGlass 页面，219KB/3s，源头 5~6 分钟粒度）：180 秒一次，只补高低/市值。 */
+        const val OFF_EXCHANGE_SLOW_MS = 180_000L
     }
 
     fun addListener(listener: QuoteListener) {
@@ -491,33 +492,76 @@ class QuoteService : Disposable {
     }
 
     /**
-     * 场外定价慢通道。
+     * 场外定价通道：**实时源 + 慢源补字段**。
      *
-     * 实测（2026-12-14）：CoinGlass 币种页的服务端快照**每 5~6 分钟才更新一次**
-     * ——连续三次抓取 `updateTime` 都卡在同一秒，第四次才跳 5.5 分钟。
-     * 所以策略是自适应的：
-     *  - 数据更新了 → 60 秒后再看；
-     *  - 数据没变   → 拉长到 180 秒，别每 60 秒白抓 219KB。
+     * - [Hyperliquid] 每 15 秒：价格、昨收、涨跌幅、24h 合约额、资金费率（tick 级，与网页一致）；
+     * - [Coinglass] 每 180 秒：补 24h 高低、市值（它的服务端快照约 5~6 分钟粒度）。
+     *
+     * 实测：CoinGlass 页面显示的实时价其实就是 Hyperliquid 的 `xyz:MINIMAX`，
+     * 但页面靠加密的客户端接口刷新，而 Hyperliquid 的 /info 是公开的 —— 所以主用后者。
      */
     private fun refreshOffExchangeIfDue(all: List<StockSymbol>) {
         val cgSymbols = all.filter { it.market == MarketKind.CG }
         if (cgSymbols.isEmpty()) return
         val now = System.currentTimeMillis()
-        if (now - lastOffExchangeAt < offExchangeIntervalMs) return
-        lastOffExchangeAt = now
-        try {
-            val fetched = Coinglass.quotes(cgSymbols)
-            if (fetched.isEmpty()) return
-            quotes = quotes + fetched
-            val dataAt = fetched.values.first().updateTime
-            offExchangeIntervalMs = if (dataAt > lastOffExchangeDataAt) {
-                OFF_EXCHANGE_MIN_INTERVAL_MS
-            } else {
-                OFF_EXCHANGE_MAX_INTERVAL_MS
+
+        // 1) 实时源：15 秒
+        if (now - lastFastOffExchangeAt >= OFF_EXCHANGE_FAST_MS) {
+            lastFastOffExchangeAt = now
+            try {
+                val fast = Hyperliquid.quotes(cgSymbols)
+                if (fast.isNotEmpty()) {
+                    val prev = quotes
+                    val merged = HashMap(prev)
+                    fast.forEach { (k, v) ->
+                        // 用慢源已有的高低/市值补全实时快照（Hyperliquid 不含这两个字段）
+                        val old = prev[k]
+                        merged[k] = if (old != null) {
+                            v.copy(
+                                high = if (v.high > 0) v.high else old.high,
+                                low = if (v.low > 0) v.low else old.low,
+                                totalCap = old.totalCap,
+                                name = if (old.totalCap != null || old.high > 0) old.name else v.name,
+                            )
+                        } else {
+                            v
+                        }
+                    }
+                    quotes = merged
+                    offExchangeLive = true
+                }
+            } catch (e: Exception) {
+                log.debug("Hyperliquid 实时价刷新失败", e)
             }
-            if (dataAt > lastOffExchangeDataAt) lastOffExchangeDataAt = dataAt
-        } catch (e: Exception) {
-            log.debug("场外定价刷新失败", e)
+        }
+
+        // 2) 慢源：180 秒，补高低/市值（也作为实时源挂掉时的兜底）
+        if (now - lastSlowOffExchangeAt >= OFF_EXCHANGE_SLOW_MS) {
+            lastSlowOffExchangeAt = now
+            try {
+                val slow = Coinglass.quotes(cgSymbols)
+                if (slow.isNotEmpty()) {
+                    val prev = quotes
+                    val merged = HashMap(prev)
+                    slow.forEach { (k, v) ->
+                        val live = prev[k]
+                        merged[k] = if (live != null && live.source == QuoteSource.HYPERLIQUID) {
+                            // 保留实时价，只拿慢源的高/低/市值/名称
+                            live.copy(
+                                high = if (v.high > 0) v.high else live.high,
+                                low = if (v.low > 0) v.low else live.low,
+                                totalCap = v.totalCap ?: live.totalCap,
+                                name = v.name.ifBlank { live.name },
+                            )
+                        } else {
+                            v
+                        }
+                    }
+                    quotes = merged
+                }
+            } catch (e: Exception) {
+                log.debug("CoinGlass 慢通道刷新失败", e)
+            }
         }
     }
 
