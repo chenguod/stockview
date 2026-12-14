@@ -1,6 +1,8 @@
 package com.bigfish.stockview.ui
 
+import com.bigfish.stockview.core.Coinglass
 import com.bigfish.stockview.core.Format
+import com.bigfish.stockview.core.MarketKind
 import com.bigfish.stockview.core.Quote
 import com.bigfish.stockview.core.QuoteService
 import com.bigfish.stockview.core.StockSymbol
@@ -396,11 +398,23 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
             detailLabel.text = "<html><b>${escape(symbol.canonical)}</b> 加载中…</html>"
             return
         }
-        val color = when {
-            quote.changeAmount > 0 -> "#E14C4C"
-            quote.changeAmount < 0 -> "#18A05E"
-            else -> "#4E535C"
+        // 场外定价是美元计价，必须标出来，否则会被当港元看（29.6 USD ≈ 225.8 HKD）
+        if (symbol.market == MarketKind.CG) {
+            detailLabel.text = "<html>" +
+                "<b>${escape(quote.symbol.canonical)} ${escape(quote.name)}</b> " +
+                "<font color='${colorOf(quote)}'><b>${Format.price(quote.price)} USD " +
+                "${Format.signed(quote.changeAmount)} (${Format.percent(quote.changePercent)})</b></font><br>" +
+                "24h 高 ${Format.price(quote.high)} 低 ${Format.price(quote.low)} | " +
+                "24h 合约额 ${Coinglass.formatVolumeUsd(quote.amount)} USD | " +
+                "市值 ${Format.marketCap(quote.totalCap)} USD " +
+                (quote.volumeRatio?.let { "| 资金费率 ${String.format("%.4f%%", it)} " } ?: "") +
+                "<br><font color='#8A8F99'>7×24 场外定价 · 更新 ${Format.time(quote.updateTime)} · " +
+                "[${quote.source.label}]</font>" +
+                lagNotice(quote) +
+                "</html>"
+            return
         }
+        val color = colorOf(quote)
         detailLabel.text = "<html>" +
             "<b>${escape(quote.symbol.canonical)} ${escape(quote.name)}</b> " +
             "<font color='$color'><b>${Format.price(quote.price)} " +
@@ -417,6 +431,13 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
             "<font color='#8A8F99'>[${quote.source.label}]</font>" +
             lagNotice(quote) +
             "</html>"
+    }
+
+    /** 涨红跌绿，平盘用中性灰。 */
+    private fun colorOf(quote: Quote): String = when {
+        quote.changeAmount > 0 -> "#E14C4C"
+        quote.changeAmount < 0 -> "#18A05E"
+        else -> "#4E535C"
     }
 
     /** 数据明显滞后时给出提醒（腾讯/新浪的港股会延迟 15~25 分钟）。 */
