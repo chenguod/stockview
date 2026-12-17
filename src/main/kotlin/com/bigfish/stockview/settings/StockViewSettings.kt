@@ -3,6 +3,7 @@ package com.bigfish.stockview.settings
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
+import com.bigfish.stockview.core.StockSymbol
 
 /**
  * 插件配置。自选股存 canonical 代码（600519.SH / 00700.HK / 920002.BJ）。
@@ -69,6 +70,8 @@ class StockViewSettings : PersistentStateComponent<StockViewSettings.State> {
     override fun getState(): State = state
 
     override fun loadState(state: State) {
+        // 升级清理：旧版本可能把已下线的标的写进了自选股，解析不出来的条目直接丢掉
+        state.symbols.removeAll { StockSymbol.parse(it) == null }
         this.state = state
     }
 

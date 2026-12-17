@@ -18,16 +18,7 @@ enum class MarketKind(val emMarket: Int, val suffix: String, val label: String) 
     IDX_HK(100, "HKIDX", "港指"),
 
     /** 海外指数：纳斯达克 `100.NDX`、道琼斯 `100.DJIA`、韩国KOSPI `100.KS11`、日经225 `100.N225` 等。 */
-    IDX_GL(100, "GLIDX", "海外"),
-
-    /**
-     * 场外定价（CoinGlass 币种页）：`MINIMAX.CG`。
-     *
-     * 标的是 MiniMax 港股 00100.HK 的 **7×24 衍生定价**（Binance / Bitget 永续），
-     * 数据来自 `coinglass.com/{lang}/currencies/{SYMBOL}` 的服务端渲染快照，
-     * **美元计价**，不走东财/腾讯通道。
-     */
-    CG(0, "CG", "场外");
+    IDX_GL(100, "GLIDX", "海外");
 
     companion object {
         fun bySuffix(suffix: String): MarketKind? = values().firstOrNull { it.suffix.equals(suffix, true) }
@@ -81,8 +72,6 @@ data class StockSymbol(val code: String, val market: MarketKind) {
             // 恒生科技是东财里唯一用 124 市场号的指数
             MarketKind.IDX_HK -> (if (code.uppercase() == "HSTECH") 124 else 100).toString() + "." + code
             MarketKind.IDX_GL -> "100.$code"
-            // 场外定价不走东财
-            MarketKind.CG -> ""
             else -> "${market.emMarket}.$code"
         }
 
@@ -97,8 +86,6 @@ data class StockSymbol(val code: String, val market: MarketKind) {
             MarketKind.IDX_HK -> "hk$code"
             // 东财与腾讯的海外指数代码不同：东财 NDX/DJIA/SPX = 腾讯 IXIC/DJI/INX
             MarketKind.IDX_GL -> "us" + (TENCENT_INDEX_ALIAS[code.uppercase()] ?: code)
-            // 场外定价不走腾讯
-            MarketKind.CG -> ""
         }
 
     /** 成交量单位：指数没有"手"的概念，港股是股。 */

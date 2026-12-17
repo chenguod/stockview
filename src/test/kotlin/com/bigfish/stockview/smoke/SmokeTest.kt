@@ -1,12 +1,10 @@
 package com.bigfish.stockview.smoke
 
 import com.bigfish.stockview.core.Candle
-import com.bigfish.stockview.core.Coinglass
 import com.bigfish.stockview.core.Eastmoney
 import com.bigfish.stockview.core.Format
 import com.bigfish.stockview.core.HengshengLocal
 import com.bigfish.stockview.core.Http
-import com.bigfish.stockview.core.Hyperliquid
 import com.bigfish.stockview.core.MarketKind
 import com.bigfish.stockview.core.Quote
 import com.bigfish.stockview.core.QuoteSource
@@ -431,48 +429,7 @@ fun main() {
     }
 
     println()
-    println("=== 11. 场外定价（CoinGlass MINIMAX，固定标的）===")
-    runSection("场外定价") {
-        val sym = Coinglass.MINIMAX
-        check("固定标的是 MINIMAX.CG", sym.canonical == "MINIMAX.CG")
-        check("固定标的不走东财", sym.emSecId.isEmpty())
-        check("固定标的不走腾讯", sym.tencentCode.isEmpty())
-
-        val t0 = System.currentTimeMillis()
-        val map = Coinglass.quotes(listOf(sym))
-        val ms = System.currentTimeMillis() - t0
-        val q = map[sym.canonical]
-        if (q == null) {
-            println("  [SKIP] CoinGlass 本轮抓取失败（网络/站点结构变化），跳过")
-            skipped++
-        } else {
-            println("  抓取耗时 ${ms}ms")
-            println("  ${q.name}  价格=${q.price} USD  24h=${Format.percent(q.changePercent)}")
-            println("  24h高/低=${q.high}/${q.low}  昨收(反推)=${String.format("%.2f", q.prevClose)}")
-            println("  24h合约额=${Coinglass.formatVolumeUsd(q.amount)} USD  市值=${Format.marketCap(q.totalCap)}")
-            println("  数据时间=${Format.time(q.updateTime)}  来源=${q.source.label}")
-            check("场外价格 > 0", q.price > 0)
-            check("场外价格是美元量级（1~1000）", q.price in 1.0..1000.0)
-            check("24h 涨跌幅合理", q.changePercent in -50.0..50.0)
-            check("带得出 24h 高低", q.high > 0 && q.low > 0 && q.high >= q.low)
-            check("数据时间是最近的（< 2 小时）", Format.lagSeconds(q.updateTime) < 7200)
-            check("来源标记正确", q.source == QuoteSource.COINGLASS)
-            check("抓取耗时在可接受范围（< 20s）", ms < 20_000)
-            // 和港股正股的量级对照（29.6 USD × ~7.6 ≈ 225 HKD）
-            val hk = Eastmoney.quotes(listOf(StockSymbol.parse("00100")!!))["00100.HK"]
-            if (hk != null) {
-                val impliedHkd = q.price * 7.6
-                println("  换算对照：场外 ${q.price} USD × 7.6 ≈ ${String.format("%.1f", impliedHkd)} HKD vs 00100.HK ${hk.price} HKD")
-                val diffPct = kotlin.math.abs(impliedHkd - hk.price) / hk.price * 100
-                check("场外与正股价差 < 15%（正常溢价范围）", diffPct < 15)
-            } else {
-                println("  [SKIP] 00100.HK 本轮无数据，跳过价差对照")
-            }
-        }
-    }
-
-    println()
-    println("=== 12. 第三方机器兼容性（别人装上能不能用）===")
+    println("=== 11. 第三方机器兼容性（别人装上能不能用）===")
     runSection("第三方兼容") {
         // A) 恒生通道：别人机器上没有 mcode-tools，必须静默停用、不能报错或卡住
         val original = HengshengLocal.cliPath
@@ -496,49 +453,11 @@ fun main() {
 
         // B) 默认自选股：新装用户要有东西可看
         check("默认自选股 >= 4 只", StockSymbol.DEFAULT_WATCHLIST.size >= 4)
-        check("默认自选股不含场外定价（那是固定标的）",
-            StockSymbol.DEFAULT_WATCHLIST.none { it.market == MarketKind.CG })
         println("  默认自选股: " + StockSymbol.DEFAULT_WATCHLIST.joinToString { it.canonical })
 
-        // C) 固定标的必须始终在列表里（用户删不掉）
-        val pinned = Coinglass.MINIMAX
-        check("固定标的 MINIMAX.CG 定义正确", pinned.canonical == "MINIMAX.CG")
-
-        // D) 只依赖平台 API，不依赖本机任何私有路径
+        // C) 只依赖平台 API，不依赖本机任何私有路径
         check("行情主源是公网 HTTP（无需 key）", QuoteSource.EASTMONEY.homepage.startsWith("https://"))
         check("备用源是公网 HTTP（无需 key）", QuoteSource.TENCENT.homepage.startsWith("https://"))
-        check("场外源是公网页面（无需 key）", QuoteSource.COINGLASS.homepage.startsWith("https://"))
-    }
-
-    println()
-    println("=== 13. 场外实时源（Hyperliquid）vs CoinGlass 页面 ===")
-    runSection("实时源") {
-        val t0 = System.currentTimeMillis()
-        val hl = Hyperliquid.quotes(listOf(Coinglass.MINIMAX))
-        val hlMs = System.currentTimeMillis() - t0
-        val q = hl[Coinglass.MINIMAX.canonical]
-        if (q == null) {
-            println("  [SKIP] Hyperliquid 本轮不可用，跳过")
-            skipped++
-        } else {
-            println("  Hyperliquid: ${q.name}  价格=${q.price} USD  ${Format.percent(q.changePercent)}  昨收=${q.prevClose}")
-            println("  24h合约额=${Format.amount(q.amount)}  资金费率=${q.volumeRatio?.let { String.format("%.4f%%", it) }}  耗时=${hlMs}ms  来源=${q.source.label}")
-            check("Hyperliquid 取到价格", q.price > 0)
-            check("价格量级合理（对得上港股）", q.price in 5.0..200.0)
-            check("带得出昨收与涨跌幅", q.prevClose > 0 && q.changePercent != 0.0)
-            check("来源标记是 Hyperliquid", q.source == QuoteSource.HYPERLIQUID)
-            check("响应够快（< 8s）", hlMs < 8000)
-
-            // 和 CoinGlass 页面快照对照（页面是 5~6 分钟粒度，两者允许有差异，但不应数量级不同）
-            val cg = Coinglass.quotes(listOf(Coinglass.MINIMAX))[Coinglass.MINIMAX.canonical]
-            if (cg != null) {
-                val diff = kotlin.math.abs(q.price - cg.price) / cg.price * 100
-                println("  对照 CoinGlass 页面: ${cg.price} USD（数据时间 ${Format.time(cg.updateTime)}），差 ${String.format("%.2f", diff)}%")
-                check("两个源价差 < 5%（应基本一致）", diff < 5.0)
-            } else {
-                println("  [SKIP] CoinGlass 本轮不可用，跳过对照")
-            }
-        }
     }
 
     println()

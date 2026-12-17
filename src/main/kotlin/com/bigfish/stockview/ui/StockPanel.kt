@@ -1,10 +1,7 @@
 package com.bigfish.stockview.ui
 
-import com.bigfish.stockview.core.Coinglass
 import com.bigfish.stockview.core.Format
-import com.bigfish.stockview.core.MarketKind
 import com.bigfish.stockview.core.Quote
-import com.bigfish.stockview.core.QuoteSource
 import com.bigfish.stockview.core.QuoteService
 import com.bigfish.stockview.core.StockSymbol
 import com.bigfish.stockview.core.TradingSession
@@ -397,24 +394,6 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
         val quote = service.quote(symbol)
         if (quote == null) {
             detailLabel.text = "<html><b>${escape(symbol.canonical)}</b> 加载中…</html>"
-            return
-        }
-        // 场外定价是美元计价，必须标出来，否则会被当港元看（29.6 USD ≈ 225.8 HKD）
-        if (symbol.market == MarketKind.CG) {
-            detailLabel.text = "<html>" +
-                "<b>${escape(quote.symbol.canonical)} ${escape(quote.name)}</b> " +
-                "<font color='${colorOf(quote)}'><b>${Format.price(quote.price)} USD " +
-                "${Format.signed(quote.changeAmount)} (${Format.percent(quote.changePercent)})</b></font><br>" +
-                "24h 高 ${Format.price(quote.high)} 低 ${Format.price(quote.low)} | " +
-                "24h 合约额 ${Coinglass.formatVolumeUsd(quote.amount)} USD | " +
-                "市值 ${Format.marketCap(quote.totalCap)} USD " +
-                (quote.volumeRatio?.let { "| 资金费率 ${String.format("%.4f%%", it)} " } ?: "") +
-                "<br><font color='#8A8F99'>7×24 场外定价 · 数据时间 ${Format.time(quote.updateTime)} · " +
-                "[${quote.source.label}" +
-                (if (quote.source == QuoteSource.HYPERLIQUID) "，15 秒级]" else "，约 5 分钟粒度]") +
-                "</font>" +
-                lagNotice(quote) +
-                "</html>"
             return
         }
         val color = colorOf(quote)

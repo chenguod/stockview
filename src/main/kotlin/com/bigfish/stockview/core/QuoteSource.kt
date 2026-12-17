@@ -13,11 +13,6 @@ enum class QuoteSource(val label: String, val homepage: String) {
     EASTMONEY("东方财富", "https://quote.eastmoney.com/"),
     TENCENT("腾讯财经", "https://gu.qq.com/"),
     HENGSHENG_LOCAL("恒生(本机)", "https://quote.eastmoney.com/"),
-    /** CoinGlass 场外定价（7×24 衍生合约，美元计价）。 */
-    COINGLASS("CoinGlass 场外", "https://www.coinglass.com/"),
-
-    /** Hyperliquid 永续（公开 API，tick 级实时）。 */
-    HYPERLIQUID("Hyperliquid 实时", "https://app.hyperliquid.xyz/"),
 }
 
 /**
