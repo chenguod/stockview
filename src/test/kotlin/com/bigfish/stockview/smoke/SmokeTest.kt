@@ -12,6 +12,9 @@ import com.bigfish.stockview.core.SearchHit
 import com.bigfish.stockview.core.StockSymbol
 import com.bigfish.stockview.core.Tencent
 import com.bigfish.stockview.core.TrendPoint
+import com.bigfish.stockview.core.Watchlist
+import com.bigfish.stockview.settings.StockViewSettings
+import com.bigfish.stockview.settings.WatchGroup
 import com.bigfish.stockview.ui.StockTableModel
 import java.util.Locale
 
@@ -458,6 +461,116 @@ fun main() {
         // C) 只依赖平台 API，不依赖本机任何私有路径
         check("行情主源是公网 HTTP（无需 key）", QuoteSource.EASTMONEY.homepage.startsWith("https://"))
         check("备用源是公网 HTTP（无需 key）", QuoteSource.TENCENT.homepage.startsWith("https://"))
+    }
+
+    println()
+    println("=== 12. 自选股排序 / 固定 / 分组（纯逻辑 + 持久化）===")
+    runSection("自选股分组") {
+        fun group(name: String, vararg codes: String): WatchGroup {
+            val g = WatchGroup()
+            g.name = name
+            g.symbols = codes.toMutableList()
+            return g
+        }
+        fun shown(g: WatchGroup, pinned: List<String>): List<String> =
+            Watchlist.displaySymbols(g, pinned).map { it.canonical }
+
+        // ---- 排序 ----
+        val groups = mutableListOf(group("自选", "600519.SH", "00700.HK", "000001.SZ"))
+        val pinned = mutableListOf<String>()
+        val g0 = groups[0]
+        check("上移：第二只换到第一", Watchlist.moveUp(g0, pinned, "00700.HK") &&
+            shown(g0, pinned) == listOf("00700.HK", "600519.SH", "000001.SZ"))
+        check("下移：换回去", Watchlist.moveDown(g0, pinned, "00700.HK") &&
+            shown(g0, pinned) == listOf("600519.SH", "00700.HK", "000001.SZ"))
+        check("置顶：第三只移到最上面", Watchlist.moveToTop(g0, pinned, "000001.SZ") &&
+            shown(g0, pinned) == listOf("000001.SZ", "600519.SH", "00700.HK"))
+        check("置底：第一只移到最下面", Watchlist.moveToBottom(g0, pinned, "000001.SZ") &&
+            shown(g0, pinned) == listOf("600519.SH", "00700.HK", "000001.SZ"))
+        check("已在最上面时上移是空操作", !Watchlist.moveUp(g0, pinned, "600519.SH"))
+
+        // ---- 固定 ----
+        check("固定 000001.SZ 后到最前", Watchlist.pin(g0, pinned, "000001.SZ") &&
+            shown(g0, pinned) == listOf("000001.SZ", "600519.SH", "00700.HK"))
+        check("再固定 00700.HK 后新固定的在最前", Watchlist.pin(g0, pinned, "00700.HK") &&
+            shown(g0, pinned).take(2) == listOf("00700.HK", "000001.SZ"))
+        check("固定项之间可以上移", Watchlist.moveUp(g0, pinned, "000001.SZ") &&
+            shown(g0, pinned).take(2) == listOf("000001.SZ", "00700.HK"))
+        check("固定区最后一只不能再下移到未固定区", !Watchlist.moveDown(g0, pinned, "00700.HK"))
+        check("取消固定后落在未固定区首位", Watchlist.unpin(g0, pinned, "00700.HK") &&
+            shown(g0, pinned) == listOf("000001.SZ", "00700.HK", "600519.SH"))
+        check("未固定项置顶只到未固定区首位", Watchlist.moveToTop(g0, pinned, "600519.SH") &&
+            shown(g0, pinned) == listOf("000001.SZ", "600519.SH", "00700.HK"))
+        check("已在未固定区首位时置顶是空操作", !Watchlist.moveToTop(g0, pinned, "600519.SH"))
+
+        // ---- 分组 ----
+        check("新建分组", Watchlist.createGroup(groups, "持仓"))
+        check("重名分组不能新建", !Watchlist.createGroup(groups, "持仓"))
+        check("分组内添加标的", Watchlist.addToGroup(groups[1], "600519.SH"))
+        check("同一分组重复添加返回 false", !Watchlist.addToGroup(groups[1], "600519.SH"))
+        check("跨分组移动：自选 -> 持仓", Watchlist.moveToGroup(groups, "自选", "持仓", "000001.SZ"))
+        check("移动后源组没有、目标组有",
+            shown(groups[0], pinned).none { it == "000001.SZ" } &&
+                shown(groups[1], pinned).contains("000001.SZ"))
+        check("目标组已有该标的时移动不重复添加",
+            Watchlist.moveToGroup(groups, "自选", "持仓", "600519.SH") &&
+                groups[1].symbols.count { it == "600519.SH" } == 1)
+        check("重命名分组", Watchlist.renameGroup(groups, "持仓", "核心持仓") &&
+            groups.any { it.name == "核心持仓" })
+        check("删除分组", Watchlist.deleteGroup(groups, "核心持仓") &&
+            groups.none { it.name == "核心持仓" })
+        check("最后一个分组不能删", !Watchlist.deleteGroup(groups, "自选"))
+        Watchlist.normalizeAll(groups, pinned)
+        // 000001.SZ 随「核心持仓」一起被删了，固定列表里也不应再残留
+        check("清理后固定列表只剩仍存在的标的", pinned.isEmpty())
+
+        // ---- 旧配置迁移 ----
+        val legacy = StockViewSettings()
+        val oldState = StockViewSettings.State()
+        oldState.symbols = mutableListOf("600519.SH", "00700.HK", "BAD.CODE", "600519.SH")
+        oldState.seeded = true
+        legacy.loadState(oldState)
+        val migrated = legacy.getState()
+        check("旧版扁平 symbols 迁移进「自选」分组",
+            migrated.groups.size == 1 && migrated.groups[0].name == "自选")
+        check("迁移时清理无效/重复代码",
+            migrated.groups[0].symbols == listOf("600519.SH", "00700.HK"))
+        check("迁移后旧 symbols 清空", migrated.symbols.isEmpty())
+        check("迁移后 activeGroup 指向默认分组", migrated.activeGroup == "自选")
+
+        // ---- XmlSerializer 往返（持久化真能读回来）----
+        val save = StockViewSettings.State()
+        save.groups = mutableListOf(
+            group("自选", "600519.SH", "00700.HK"),
+            group("持仓", "000001.SZ"),
+        )
+        save.activeGroup = "持仓"
+        save.pinned = mutableListOf("600519.SH")
+        save.seeded = true
+        val element = com.intellij.util.xmlb.XmlSerializer.serialize(save)
+        val restored = com.intellij.util.xmlb.XmlSerializer.deserialize(element, StockViewSettings.State::class.java)
+        check("序列化后分组名与顺序保留",
+            restored.groups.size == 2 &&
+                restored.groups[0].name == "自选" &&
+                restored.groups[0].symbols == listOf("600519.SH", "00700.HK") &&
+                restored.groups[1].name == "持仓" &&
+                restored.groups[1].symbols == listOf("000001.SZ"))
+        check("序列化后当前分组保留", restored.activeGroup == "持仓")
+        check("序列化后固定列表保留", restored.pinned == listOf("600519.SH"))
+
+        // ---- 表格 ★ 标记 ----
+        val model = StockTableModel()
+        val up = StockSymbol.parse("600519")!!
+        val quote = Quote(
+            symbol = up, name = "贵州茅台", price = 100.0, changeAmount = 5.0, changePercent = 5.0,
+            open = 95.0, high = 101.0, low = 94.0, prevClose = 95.0, volume = 100L, amount = 1000.0,
+            turnoverRate = 1.0, volumeRatio = 1.0, pe = 20.0, pb = 6.0,
+            totalCap = 1e12, floatCap = 1e12, updateTime = 0L, source = QuoteSource.EASTMONEY,
+        )
+        model.setData(listOf(up), mapOf(up.canonical to quote), setOf(up.canonical))
+        check("固定标的名称列带 ★ 标记", model.getValueAt(0, 1) == "★ 贵州茅台")
+        model.setData(listOf(up), mapOf(up.canonical to quote))
+        check("未固定标的名称列不带 ★", model.getValueAt(0, 1) == "贵州茅台")
     }
 
     println()

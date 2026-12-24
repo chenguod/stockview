@@ -12,7 +12,7 @@
 
 **方式一：直接下 Release**
 
-1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载 `stockview-1.0.0.zip`
+1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载 `stockview-1.1.0.zip`
 2. IDEA → `Settings` → `Plugins` → ⚙ → `Install Plugin from Disk…` → 选 zip → 重启 IDE
 
 **方式二：JetBrains Marketplace**
@@ -26,8 +26,10 @@ IDEA → `Settings` → `Plugins` → 搜 `StockView` → `Install` → 重启 I
 | 模块 | 说明 |
 | --- | --- |
 | 工具窗口 | 自选股表格：最新价、涨跌幅、涨跌额、成交量额、换手率、市盈率；列可排序，**红涨绿跌**，成交量以**万手**、成交额以**亿**显示 |
+| 排序 / 固定 / 分组 | 分组下拉切换（新建 / 重命名 / 删除，右键「移动到分组」）；工具栏与右键菜单支持上移、下移、置顶、置底；**固定**的标的带 ★ 始终排在最上面；手工顺序持久化保存 |
 | 状态栏行情条 | 不打开窗口也能看到价格与涨跌幅（可配置显示第一只 / 前三只 / 关闭） |
-| 搜索添加 | 支持代码、中文名称、拼音首字母；**股票 / ETF / LOF / 指数** 都能搜到 || 日 K 图 | 自绘蜡烛图 + MA5/MA10/MA20 + 成交量，支持不复权 / 前复权 / 后复权 |
+| 搜索添加 | 支持代码、中文名称、拼音首字母；**股票 / ETF / LOF / 指数** 都能搜到 |
+| 日 K 图 | 自绘蜡烛图 + MA5/MA10/MA20 + 成交量，支持不复权 / 前复权 / 后复权 |
 | 分时图 | 自绘价格线 + 均价线 + 成交量，昨收为中轴对称 |
 | 设置页 | 工具 → 设置 → StockView：盘中/休市刷新间隔、日K 根数、状态栏模式 |
 
@@ -197,7 +199,7 @@ IDEA → `Settings` → `Plugins` → 搜 `StockView` → `Install` → 重启 I
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17.0.1'
 .\gradlew.bat clean buildPlugin verifyPluginStructure
 
-# 产物：build\dist\stockview-1.0.0.zip
+# 产物：build\dist\stockview-1.1.0.zip
 ```
 
 `verifyPluginStructure` 会解析 `plugin.xml`，逐个核对其中声明的类是否真的存在于产物 jar 里，
@@ -231,7 +233,7 @@ $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17.0.1'
 
 ## 安装
 
-IDE → Settings → Plugins → ⚙ → Install Plugin from Disk… → 选 `stockview-1.0.0.zip` → 重启 IDE。
+IDE → Settings → Plugins → ⚙ → Install Plugin from Disk… → 选 `stockview-1.1.0.zip` → 重启 IDE。
 
 重启后：右侧工具窗口出现 **StockView**；底部状态栏出现行情条；`工具` 菜单里有四个动作。
 
@@ -257,7 +259,7 @@ src/main/kotlin/com/bigfish/stockview/
 # 1. 构建
 .\gradlew.bat buildPlugin verifyPluginStructure smokeTest
 
-# 2. 发布（建仓库 → 推 main → 打 v1.0.0 标签 → 建 Release 并挂 zip）
+# 2. 发布（建仓库 → 推 main → 打 v1.1.0 标签 → 建 Release 并挂 zip）
 $env:GH_TOKEN = '<your fine-grained PAT>'
 .\scripts\publish-github.ps1 -GitHubUser <你的用户名> -Token $env:GH_TOKEN
 ```
@@ -268,7 +270,7 @@ Marketplace 上架需要先在 [plugins.jetbrains.com](https://plugins.jetbrains
 ```powershell
 $uri = 'https://plugins.jetbrains.com/plugin/uploadPlugin'
 Invoke-RestMethod -Uri $uri -Method POST -ContentType 'multipart/form-data' `
-  -Form @{ plugin = Get-Item 'build\dist\stockview-1.0.0.zip'; channel = ''; token = '<upload token>' }
+  -Form @{ plugin = Get-Item 'build\dist\stockview-1.1.0.zip'; channel = ''; token = '<upload token>' }
 ```
 
 仓库里还带了一条 GitHub Actions（`.github/workflows/build.yml`）：推送 tag 时自动构建并把 zip

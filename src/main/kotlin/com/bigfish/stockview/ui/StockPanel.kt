@@ -9,6 +9,7 @@ import com.bigfish.stockview.settings.StockViewSettings
 import com.bigfish.stockview.ui.chart.ChartPanel
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.JBColor
@@ -20,12 +21,18 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
 import java.awt.GridLayout
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import javax.swing.JButton
 import javax.swing.JCheckBox
 import javax.swing.JComboBox
+import javax.swing.JMenu
+import javax.swing.JMenuItem
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.JTable
 import javax.swing.ListSelectionModel
+import javax.swing.RowSorter
 import javax.swing.table.TableRowSorter
 
 /**
@@ -51,11 +58,16 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
 
     private val statusLabel = JBLabel()
     private val detailLabel = JBLabel()
+    private val groupCombo = JComboBox<String>()
+    private val pinButton = JButton("固定")
     private val viewCombo = JComboBox(arrayOf("日K", "分时"))
     private val fqCombo = JComboBox(arrayOf("不复权", "前复权", "后复权"))
     private val maCheckBox = JCheckBox("MA", true)
 
     private var currentSymbol: StockSymbol? = null
+
+    /** 正在重建分组下拉框（避免程序改动触发选中事件）。 */
+    private var updatingGroups = false
 
     /**
      * 三条异步取数路径各自的令牌。
@@ -86,6 +98,20 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
         table.selectionModel.addListSelectionListener {
             if (!it.valueIsAdjusting) onSelectionChanged()
         }
+        // 右键菜单：上移/下移/置顶/置底、固定、移动到分组、从当前分组删除
+        table.addMouseListener(object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) = maybeShowPopup(e)
+            override fun mouseReleased(e: MouseEvent) = maybeShowPopup(e)
+
+            private fun maybeShowPopup(e: MouseEvent) {
+                if (!e.isPopupTrigger) return
+                val row = table.rowAtPoint(e.point)
+                if (row >= 0) {
+                    table.setRowSelectionInterval(row, row)
+                    showRowMenu(e.x, e.y)
+                }
+            }
+        })
         QuoteCellRenderer.install(table, model)
         table.rowHeight = 22
         // 固定列宽：否则工具窗口一窄，代码列就被截成 "60082.."，看不出完整代码
@@ -112,8 +138,44 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
     // ------------------------------------------------------------- 布局
 
     private fun buildToolbar(): JPanel {
+        val bar = JPanel(GridLayout(2, 1))
+        bar.add(buildGroupBar())
+        bar.add(buildActionBar())
+        return bar
+    }
+
+    /** 第一行：分组切换 + 分组管理 + 排序/固定。 */
+    private fun buildGroupBar(): JPanel {
         val panel = JPanel(FlowLayout(FlowLayout.LEFT, 4, 2))
-        panel.border = JBUI.Borders.empty(2, 4)
+        panel.border = JBUI.Borders.empty(2, 4, 0, 4)
+
+        panel.add(JBLabel("分组"))
+        groupCombo.addActionListener {
+            if (updatingGroups) return@addActionListener
+            val name = groupCombo.selectedItem as? String ?: return@addActionListener
+            if (name != service.activeGroupName()) {
+                service.setActiveGroup(name)
+                updatePinButton()
+            }
+        }
+        panel.add(groupCombo)
+        panel.add(compactButton("新建") { createGroup() })
+        panel.add(compactButton("重命名") { renameGroup() })
+        panel.add(compactButton("删组") { deleteGroup() })
+        panel.add(compactButton("↑") { reorderSelected("上移") { service.moveUp(it) } }.apply { toolTipText = "上移一位" })
+        panel.add(compactButton("↓") { reorderSelected("下移") { service.moveDown(it) } }.apply { toolTipText = "下移一位" })
+        panel.add(compactButton("置顶") { reorderSelected("置顶") { service.moveToTop(it) } }.apply { toolTipText = "移到最上面" })
+        pinButton.margin = JBUI.insets(1, 5)
+        pinButton.toolTipText = "固定到最顶部（再点一次取消固定）"
+        pinButton.addActionListener { togglePinSelected() }
+        panel.add(pinButton)
+        return panel
+    }
+
+    /** 第二行：搜索/删除/刷新/间隔/状态。 */
+    private fun buildActionBar(): JPanel {
+        val panel = JPanel(FlowLayout(FlowLayout.LEFT, 4, 2))
+        panel.border = JBUI.Borders.empty(0, 4, 2, 4)
 
         panel.add(JButton("搜索添加").apply {
             addActionListener { openSearchDialog() }
@@ -142,6 +204,12 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
         panel.add(statusLabel)
         return panel
     }
+
+    private fun compactButton(text: String, action: () -> Unit): JButton =
+        JButton(text).apply {
+            margin = JBUI.insets(1, 5)
+            addActionListener { action() }
+        }
 
     private fun buildCenter(): JPanel {
         val scroll = JBScrollPane(table)
@@ -191,27 +259,34 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
             val symbol = dialog.selectedSymbol!!
             if (service.addSymbol(symbol)) {
                 selectSymbol(symbol)
+            } else {
+                Messages.showInfoMessage(
+                    project,
+                    "「${symbol.canonical}」已在当前分组「${service.activeGroupName()}」中。",
+                    "添加自选股",
+                )
+                selectSymbol(symbol)
             }
         }
     }
 
     private fun removeSelected() {
-        val row = table.selectedRow
-        if (row < 0) {
-            com.intellij.openapi.ui.Messages.showInfoMessage(
-                project,
-                "请先在表格中选中要删除的标的。",
-                "删除自选股",
-            )
+        val symbol = selectedSymbol()
+        if (symbol == null) {
+            Messages.showInfoMessage(project, "请先在表格中选中要删除的标的。", "删除自选股")
             return
         }
-        val symbol = model.symbolAt(table.convertRowIndexToModel(row)) ?: return
+        deleteSymbol(symbol)
+    }
+
+    private fun deleteSymbol(symbol: StockSymbol) {
         service.removeSymbol(symbol)
         if (currentSymbol?.canonical == symbol.canonical) {
             currentSymbol = null
             detailLabel.text = "<html>选择一只标的查看详情</html>"
             chart.candles = emptyList()
             chart.trends = emptyList()
+            chart.emptyHint = "暂无数据"
             chart.repaint()
         }
     }
@@ -219,10 +294,156 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
     /** 供「工具 → 删除自选股」菜单动作调用。 */
     fun removeSelectedSymbol() = removeSelected()
 
+    // ------------------------------------------------------------- 排序 / 固定 / 分组
+
+    private fun selectedSymbol(): StockSymbol? {
+        val row = table.selectedRow
+        if (row < 0) return null
+        return model.symbolAt(table.convertRowIndexToModel(row))
+    }
+
+    /** 点列头排序后视图顺序会盖掉手工顺序；做排序/固定操作前先恢复手工顺序。 */
+    private fun resetSort() {
+        val sorter = table.rowSorter as? TableRowSorter<*> ?: return
+        if (sorter.sortKeys.isNotEmpty()) sorter.sortKeys = emptyList<RowSorter.SortKey>()
+    }
+
+    private fun reorderSelected(title: String, action: (StockSymbol) -> Unit) {
+        val symbol = selectedSymbol()
+        if (symbol == null) {
+            Messages.showInfoMessage(project, "请先在表格中选中一只标的。", title)
+            return
+        }
+        resetSort()
+        action(symbol)
+        // 排序后选中行跟着被移动的标的走，方便连续点上移/下移
+        selectSymbol(symbol)
+        updatePinButton()
+    }
+
+    private fun togglePinSelected() {
+        val symbol = selectedSymbol()
+        if (symbol == null) {
+            Messages.showInfoMessage(project, "请先在表格中选中一只标的。", "固定自选股")
+            return
+        }
+        resetSort()
+        service.togglePin(symbol)
+        selectSymbol(symbol)
+        updatePinButton()
+    }
+
+    private fun updatePinButton() {
+        val symbol = selectedSymbol()
+        pinButton.text = if (symbol != null && service.isPinned(symbol)) "取消固定" else "固定"
+    }
+
+    /** 分组下拉框与当前分组保持同步（行情每轮刷新都会调；内容没变就不重建，避免闪）。 */
+    private fun syncGroupCombo() {
+        val names = service.groups().map { it.name }
+        val active = service.activeGroupName()
+        var same = groupCombo.itemCount == names.size
+        if (same) {
+            for (i in names.indices) {
+                if (groupCombo.getItemAt(i) != names[i]) {
+                    same = false
+                    break
+                }
+            }
+        }
+        updatingGroups = true
+        try {
+            if (!same) {
+                groupCombo.removeAllItems()
+                names.forEach { groupCombo.addItem(it) }
+            }
+            if (groupCombo.selectedItem != active) groupCombo.selectedItem = active
+        } finally {
+            updatingGroups = false
+        }
+    }
+
+    private fun createGroup() {
+        val input = Messages.showInputDialog(
+            project, "新分组名称：", "新建分组", Messages.getQuestionIcon(), suggestGroupName(), null,
+        )?.trim() ?: return
+        if (input.isEmpty()) return
+        if (!service.createGroup(input)) {
+            Messages.showMessageDialog(project, "分组「$input」已存在或名称无效。", "新建分组", Messages.getWarningIcon())
+        }
+    }
+
+    private fun suggestGroupName(): String {
+        val names = service.groups().map { it.name }.toSet()
+        var i = 1
+        while ("分组$i" in names) i++
+        return "分组$i"
+    }
+
+    private fun renameGroup() {
+        val active = service.activeGroupName()
+        val input = Messages.showInputDialog(
+            project, "分组「$active」的新名称：", "重命名分组", Messages.getQuestionIcon(), active, null,
+        )?.trim() ?: return
+        if (input.isEmpty() || input == active) return
+        if (!service.renameGroup(active, input)) {
+            Messages.showMessageDialog(project, "分组「$input」已存在。", "重命名分组", Messages.getWarningIcon())
+        }
+    }
+
+    private fun deleteGroup() {
+        val active = service.activeGroupName()
+        val group = service.groups().firstOrNull { it.name == active } ?: return
+        if (service.groups().size <= 1) {
+            Messages.showInfoMessage(project, "至少保留一个分组，不能删除最后一个分组。", "删除分组")
+            return
+        }
+        val answer = Messages.showYesNoDialog(
+            project,
+            "删除分组「$active」及其中 ${group.symbols.size} 只标的？",
+            "删除分组",
+            Messages.getQuestionIcon(),
+        )
+        if (answer == Messages.YES) service.deleteGroup(active)
+    }
+
+    private fun showRowMenu(x: Int, y: Int) {
+        val symbol = selectedSymbol() ?: return
+        val pinned = service.isPinned(symbol)
+        val active = service.activeGroupName()
+        val menu = JPopupMenu()
+
+        fun item(text: String, action: () -> Unit): JMenuItem =
+            JMenuItem(text).apply { addActionListener { action() } }
+
+        menu.add(item("上移") { reorderSelected("上移") { service.moveUp(it) } })
+        menu.add(item("下移") { reorderSelected("下移") { service.moveDown(it) } })
+        menu.add(item("置顶（移到最上面）") { reorderSelected("置顶") { service.moveToTop(it) } })
+        menu.add(item("置底（移到最下面）") { reorderSelected("置底") { service.moveToBottom(it) } })
+        menu.addSeparator()
+        menu.add(item(if (pinned) "取消固定" else "固定到顶部") { togglePinSelected() })
+        menu.addSeparator()
+
+        val moveMenu = JMenu("移动到分组")
+        val targets = service.groups().map { it.name }.filter { it != active }
+        if (targets.isEmpty()) {
+            moveMenu.add(JMenuItem("（没有其它分组）").apply { isEnabled = false })
+        } else {
+            targets.forEach { target ->
+                moveMenu.add(item(target) { service.moveToGroup(symbol, target) })
+            }
+        }
+        menu.add(moveMenu)
+        menu.addSeparator()
+        menu.add(item("从当前分组删除") { deleteSymbol(symbol) })
+        menu.show(table, x, y)
+    }
+
     private fun onSelectionChanged() {
         val row = table.selectedRow
         if (row < 0) return
         val symbol = model.symbolAt(table.convertRowIndexToModel(row)) ?: return
+        updatePinButton()
         if (symbol.canonical == currentSymbol?.canonical) return
         currentSymbol = symbol
         // 标题立即切到新标的（用缓存里的行情），不等网络
@@ -349,10 +570,11 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
             null
         }
         val symbols = service.symbols()
-        model.setData(symbols, service.allQuotes())
+        model.setData(symbols, service.allQuotes(), service.pinnedSymbols())
+        syncGroupCombo()
 
-        // 当前详情标的已经不在自选股里了 → 清空详情。
-        // 否则删除后下面还显示着那只已删掉的股票（截图里就是这么停在风语筑上的）。
+        // 当前详情标的已经不在当前分组里了 → 清空详情。
+        // 否则删除/切分组后下面还显示着那只不在这组里的股票。
         val current = currentSymbol
         if (current != null && symbols.none { it.canonical == current.canonical }) {
             currentSymbol = null
@@ -370,6 +592,7 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
                 if (viewRow >= 0) table.setRowSelectionInterval(viewRow, viewRow)
             }
         }
+        updatePinButton()
     }
 
     private fun updateStatus() {

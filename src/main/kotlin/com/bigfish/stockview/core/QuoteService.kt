@@ -5,6 +5,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.util.Alarm
 import com.bigfish.stockview.settings.StockViewSettings
+import com.bigfish.stockview.settings.WatchGroup
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -81,14 +82,31 @@ class QuoteService : Disposable {
 
     /**
      * 首次安装（或自选股为空）时预置一批通用标的，避免新用户打开只看到一行。
-     * 老用户升级不会被打扰：symbols 非空就只标记 seeded。
+     * 老用户升级不会被打扰：分组里已有标的就只标记 seeded。
      */
     private fun ensureSeeded() {
         val state = StockViewSettings.getInstance().state
+        ensureWatchlist()
         if (state.seeded) return
         state.seeded = true
-        if (state.symbols.isEmpty()) {
-            state.symbols = StockSymbol.DEFAULT_WATCHLIST.map { it.canonical }.toMutableList()
+        val group = state.groups.firstOrNull { it.name == state.activeGroup } ?: return
+        if (state.groups.size == 1 && group.symbols.isEmpty()) {
+            group.symbols = StockSymbol.DEFAULT_WATCHLIST.map { it.canonical }.toMutableList()
+        }
+    }
+
+    /**
+     * 保证自选股分组状态可用（幂等）：
+     *  - 旧版只有扁平 symbols 时迁移进默认分组「自选」；
+     *  - 分组/固定列表去掉无效代码、去重、统一「固定在前」；
+     *  - 当前分组名指向一个存在的分组。
+     */
+    private fun ensureWatchlist() {
+        val state = StockViewSettings.getInstance().state
+        Watchlist.migrateLegacy(state.groups, state.symbols)
+        Watchlist.normalizeAll(state.groups, state.pinned)
+        if (state.groups.none { it.name == state.activeGroup }) {
+            state.activeGroup = state.groups.first().name
         }
     }
 
@@ -120,10 +138,43 @@ class QuoteService : Disposable {
         schedule(0L)
     }
 
+    // ------------------------------------------------------------ 自选股/分组
+
+    /** 当前分组（按显示顺序：固定的在前）。 */
     fun symbols(): List<StockSymbol> {
-        val raw = StockViewSettings.getInstance().state.symbols
-        return raw.mapNotNull { StockSymbol.parse(it) }
+        ensureWatchlist()
+        val state = StockViewSettings.getInstance().state
+        return Watchlist.displaySymbols(activeGroupOf(state), state.pinned)
     }
+
+    /** 所有分组的标的并集（轮询用；切分组后不用重新等行情）。 */
+    fun allWatchSymbols(): List<StockSymbol> {
+        ensureWatchlist()
+        return Watchlist.allSymbols(StockViewSettings.getInstance().state.groups)
+    }
+
+    fun groups(): List<WatchGroup> {
+        ensureWatchlist()
+        return StockViewSettings.getInstance().state.groups.toList()
+    }
+
+    fun activeGroupName(): String {
+        ensureWatchlist()
+        return StockViewSettings.getInstance().state.activeGroup
+    }
+
+    /** 已固定的 canonical 代码集合（界面打 ★ 用）。 */
+    fun pinnedSymbols(): Set<String> {
+        ensureWatchlist()
+        return StockViewSettings.getInstance().state.pinned.toSet()
+    }
+
+    fun isPinned(symbol: StockSymbol): Boolean = symbol.canonical in pinnedSymbols()
+
+    private fun activeGroupOf(state: StockViewSettings.State): WatchGroup =
+        state.groups.firstOrNull { it.name == state.activeGroup } ?: state.groups.first()
+
+    private fun activeGroup(): WatchGroup = activeGroupOf(StockViewSettings.getInstance().state)
 
     fun quote(symbol: StockSymbol): Quote? = quotes[symbol.canonical]
 
@@ -152,26 +203,131 @@ class QuoteService : Disposable {
         notifyListeners()
     }
 
-    /** 覆盖自选股并持久化。 */
-    fun setSymbols(symbols: List<StockSymbol>) {
-        val settings = StockViewSettings.getInstance()
-        settings.state.symbols = symbols.map { it.canonical }.toMutableList()
-        // 同时清掉已移出自选股的缓存，避免内存里残留一堆没用的行情
-        val keep = symbols.map { it.canonical }.toSet()
-        quotes = quotes.filterKeys { it in keep }
-        refreshNow()
+    /**
+     * 自选股/分组发生变更后的统一收尾。
+     *
+     * [watchSetChanged] = true 表示轮询集合变了（增删/删组）：清掉不再关注的缓存并立刻拉一次；
+     * false 表示只是排序/固定/切换分组/改名：通知界面重画即可，不用打接口。
+     */
+    private fun commit(watchSetChanged: Boolean) {
+        if (watchSetChanged) {
+            val alive = allWatchSymbols().map { it.canonical }.toSet()
+            quotes = quotes.filterKeys { it in alive }
+            refreshNow()
+        }
         notifyListeners()
     }
 
+    /** 添加自选股到当前分组。已在该分组里返回 false。 */
     fun addSymbol(symbol: StockSymbol): Boolean {
-        val current = symbols()
-        if (current.any { it.canonical == symbol.canonical }) return false
-        setSymbols(current + symbol)
+        ensureWatchlist()
+        if (!Watchlist.addToGroup(activeGroup(), symbol.canonical)) return false
+        commit(watchSetChanged = true)
         return true
     }
 
+    /** 从当前分组移除一只标的（其它分组里的副本不受影响）。 */
     fun removeSymbol(symbol: StockSymbol) {
-        setSymbols(symbols().filterNot { it.canonical == symbol.canonical })
+        ensureWatchlist()
+        val state = StockViewSettings.getInstance().state
+        if (!Watchlist.removeFromGroup(activeGroup(), symbol.canonical)) return
+        Watchlist.normalizeAll(state.groups, state.pinned)
+        commit(watchSetChanged = true)
+    }
+
+    /** 切换到指定分组（不触发网络请求）。 */
+    fun setActiveGroup(name: String) {
+        ensureWatchlist()
+        val state = StockViewSettings.getInstance().state
+        if (state.activeGroup == name || state.groups.none { it.name == name }) return
+        state.activeGroup = name
+        notifyListeners()
+    }
+
+    /** 固定到组内最顶部。 */
+    fun pinSymbol(symbol: StockSymbol): Boolean {
+        ensureWatchlist()
+        val state = StockViewSettings.getInstance().state
+        val changed = Watchlist.pin(activeGroup(), state.pinned, symbol.canonical)
+        if (changed) commit(watchSetChanged = false)
+        return changed
+    }
+
+    /** 取消固定（落在未固定区的最顶部）。 */
+    fun unpinSymbol(symbol: StockSymbol): Boolean {
+        ensureWatchlist()
+        val state = StockViewSettings.getInstance().state
+        val changed = Watchlist.unpin(activeGroup(), state.pinned, symbol.canonical)
+        if (changed) commit(watchSetChanged = false)
+        return changed
+    }
+
+    /** 切换固定状态，返回切换后是否处于固定状态。 */
+    fun togglePin(symbol: StockSymbol): Boolean =
+        if (isPinned(symbol)) {
+            unpinSymbol(symbol)
+            false
+        } else {
+            pinSymbol(symbol)
+            true
+        }
+
+    fun moveUp(symbol: StockSymbol): Boolean = reorder { Watchlist.moveUp(it, pinned(), symbol.canonical) }
+
+    fun moveDown(symbol: StockSymbol): Boolean = reorder { Watchlist.moveDown(it, pinned(), symbol.canonical) }
+
+    fun moveToTop(symbol: StockSymbol): Boolean = reorder { Watchlist.moveToTop(it, pinned(), symbol.canonical) }
+
+    fun moveToBottom(symbol: StockSymbol): Boolean = reorder { Watchlist.moveToBottom(it, pinned(), symbol.canonical) }
+
+    private fun pinned(): List<String> = StockViewSettings.getInstance().state.pinned
+
+    private fun reorder(block: (WatchGroup) -> Boolean): Boolean {
+        ensureWatchlist()
+        val changed = block(activeGroup())
+        if (changed) commit(watchSetChanged = false)
+        return changed
+    }
+
+    /** 把一只标的移到指定分组（从当前分组移除，加入目标分组）。 */
+    fun moveToGroup(symbol: StockSymbol, targetGroup: String): Boolean {
+        ensureWatchlist()
+        val state = StockViewSettings.getInstance().state
+        if (!Watchlist.moveToGroup(state.groups, state.activeGroup, targetGroup, symbol.canonical)) return false
+        Watchlist.normalizeAll(state.groups, state.pinned)
+        commit(watchSetChanged = false)
+        return true
+    }
+
+    /** 新建分组并切过去。返回是否成功（空名/重名失败）。 */
+    fun createGroup(name: String): Boolean {
+        ensureWatchlist()
+        val state = StockViewSettings.getInstance().state
+        if (!Watchlist.createGroup(state.groups, name)) return false
+        state.activeGroup = name.trim()
+        notifyListeners()
+        return true
+    }
+
+    /** 重命名分组。分组名在状态里是唯一键。 */
+    fun renameGroup(oldName: String, newName: String): Boolean {
+        ensureWatchlist()
+        val state = StockViewSettings.getInstance().state
+        if (!Watchlist.renameGroup(state.groups, oldName, newName)) return false
+        if (state.activeGroup == oldName) state.activeGroup = newName.trim()
+        notifyListeners()
+        return true
+    }
+
+    /** 删除分组（连同组内标的）。至少保留一个分组。 */
+    fun deleteGroup(name: String): Boolean {
+        ensureWatchlist()
+        val state = StockViewSettings.getInstance().state
+        if (!Watchlist.deleteGroup(state.groups, name)) return false
+        if (state.activeGroup == name) state.activeGroup = state.groups.first().name
+        Watchlist.normalizeAll(state.groups, state.pinned)
+        commit(watchSetChanged = true)
+        return true
     }
 
     // ------------------------------------------------------------- 数据源调度
@@ -395,7 +551,8 @@ class QuoteService : Disposable {
     }
 
     private fun poll() {
-        val symbols = symbols()
+        // 轮询所有分组的并集：切分组时行情是现成的，不用重新等一轮
+        val symbols = allWatchSymbols()
         if (symbols.isEmpty()) {
             lastUpdatedAt = System.currentTimeMillis() / 1000
             consecutiveFailures = 0

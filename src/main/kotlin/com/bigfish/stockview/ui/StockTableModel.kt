@@ -13,9 +13,13 @@ class StockTableModel : AbstractTableModel() {
     private var symbols: List<StockSymbol> = emptyList()
     private var quotes: Map<String, Quote> = emptyMap()
 
-    fun setData(symbols: List<StockSymbol>, quotes: Map<String, Quote>) {
+    /** 已固定的 canonical 代码（名称列前会带 ★）。 */
+    private var pinned: Set<String> = emptySet()
+
+    fun setData(symbols: List<StockSymbol>, quotes: Map<String, Quote>, pinned: Set<String> = emptySet()) {
         this.symbols = symbols
         this.quotes = quotes
+        this.pinned = pinned
         fireTableDataChanged()
     }
 
@@ -41,13 +45,17 @@ class StockTableModel : AbstractTableModel() {
         val quote = quotes[symbol.canonical]
             // 没取到行情也要显示代码，否则整行空白，用户根本不知道是哪只标的出了问题
             ?: return when (COLUMNS[columnIndex].type) {
-                ColumnType.TEXT -> if (columnIndex == 0) symbol.canonical else "--"
+                ColumnType.TEXT -> when (columnIndex) {
+                    0 -> symbol.canonical
+                    1 -> if (symbol.canonical in pinned) "★ --" else "--"
+                    else -> "--"
+                }
                 ColumnType.NUMBER -> Double.NaN
             }
         return when (COLUMNS[columnIndex].type) {
             ColumnType.TEXT -> when (columnIndex) {
                 0 -> quote.symbol.canonical
-                1 -> quote.name
+                1 -> if (symbol.canonical in pinned) "★ ${quote.name}" else quote.name
                 else -> ""
             }
             ColumnType.NUMBER -> when (columnIndex) {

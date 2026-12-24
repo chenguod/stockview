@@ -3,17 +3,30 @@ package com.bigfish.stockview.settings
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
-import com.bigfish.stockview.core.StockSymbol
+import com.bigfish.stockview.core.Watchlist
 
 /**
- * 插件配置。自选股存 canonical 代码（600519.SH / 00700.HK / 920002.BJ）。
+ * 插件配置。自选股存 canonical 代码（600519.SH / 00700.HK / 920002.BJ），按分组保存。
  */
 @State(name = "StockViewSettings", storages = [Storage("stockview.xml")])
 class StockViewSettings : PersistentStateComponent<StockViewSettings.State> {
 
     class State {
+        /** 旧版扁平自选股列表（已废弃，只在升级时迁移进 [groups]）。 */
         @JvmField
         var symbols: MutableList<String> = ArrayList()
+
+        /** 自选股分组（每组自带顺序；[pinned] 里的标的始终排最前）。 */
+        @JvmField
+        var groups: MutableList<WatchGroup> = ArrayList()
+
+        /** 当前选中的分组名。 */
+        @JvmField
+        var activeGroup: String = ""
+
+        /** 固定在最前面的标的（canonical 代码，跨分组生效）。 */
+        @JvmField
+        var pinned: MutableList<String> = ArrayList()
 
         @JvmField
         var refreshIntervalSeconds: Int = 3
@@ -70,8 +83,12 @@ class StockViewSettings : PersistentStateComponent<StockViewSettings.State> {
     override fun getState(): State = state
 
     override fun loadState(state: State) {
-        // 升级清理：旧版本可能把已下线的标的写进了自选股，解析不出来的条目直接丢掉
-        state.symbols.removeAll { StockSymbol.parse(it) == null }
+        // 升级迁移：旧版本只有扁平 symbols，迁进默认分组；解析不出来的旧条目（如已下线标的）直接丢掉
+        Watchlist.migrateLegacy(state.groups, state.symbols)
+        Watchlist.normalizeAll(state.groups, state.pinned)
+        if (state.groups.none { it.name == state.activeGroup }) {
+            state.activeGroup = state.groups.firstOrNull()?.name ?: Watchlist.DEFAULT_GROUP
+        }
         this.state = state
     }
 

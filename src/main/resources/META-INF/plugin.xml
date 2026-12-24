@@ -1,10 +1,17 @@
 <idea-plugin>
     <id>com.bigfish.stockview</id>
     <name>StockView</name>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <vendor email="chen_gd@suixingpay.com">bigfish</vendor>
 
     <change-notes><![CDATA[
+    <h3>1.1.0</h3>
+    <ul>
+      <li>自选股排序：上移 / 下移 / 置顶 / 置底，顺序持久化</li>
+      <li>固定到顶部：固定的标的带 ★ 始终排在最前</li>
+      <li>分组：新建 / 重命名 / 删除分组，右键移动到其它分组</li>
+      <li>旧版自选股配置自动迁入默认分组「自选」</li>
+    </ul>
     <h3>1.0.0</h3>
     <ul>
       <li>自选股行情表：最新价 / 涨跌幅 / 涨跌额 / 成交量额 / 换手率 / 市盈率，红涨绿跌</li>
