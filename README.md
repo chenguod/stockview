@@ -8,18 +8,31 @@
 [Stocker](https://plugins.jetbrains.com/plugin/12757-stocker)，但数据源换成了实时性更好的公开通道，
 并补上了 Stocker 没有的状态栏行情条和 K 线图。
 
-## 安装
+## 安装到 IDEA（图文）
 
-**方式一：直接下 Release**
+**要求**：IntelliJ IDEA 2022.3 及以上（Community / Ultimate 均可），JDK 17（2022.3 起 IDE 自带 JBR 17，一般无需另装）。
 
-1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载 `stockview-1.1.0.zip`
-2. IDEA → `Settings` → `Plugins` → ⚙ → `Install Plugin from Disk…` → 选 zip → 重启 IDE
+### 方式一：装 Release 的 zip（推荐）
 
-**方式二：JetBrains Marketplace**
+1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载最新版的 `stockview-1.1.0.zip`（**不要解压**）。
+2. 打开 IDEA 的设置：`File → Settings…`（Windows 快捷键 `Ctrl+Alt+S`；macOS `⌘,`），左侧选 **Plugins**。
+3. 点 Plugins 页右上角的齿轮 **⚙** → **Install Plugin from Disk…**。
 
-IDEA → `Settings` → `Plugins` → 搜 `StockView` → `Install` → 重启 IDE。
+![IDEA Settings → Plugins → 齿轮 → Install Plugin from Disk](docs/images/install-1-settings-plugins.png)
 
-**要求**：IntelliJ IDEA 2022.3 及以上（Community / Ultimate 均可），JDK 17。
+4. 在文件选择框里选中 `stockview-1.1.0.zip` → 点 **Open**。
+5. 按提示点 **Restart IDE** 重启；重启后生效。
+
+![选择 zip 并点 Restart IDE](docs/images/install-2-choose-zip.png)
+
+重启后你会看到：右侧边栏出现 **StockView** 工具窗口，底部状态栏出现行情条，`Tools` 菜单多出 4 个动作（打开 / 添加 / 删除 / 刷新）。
+
+首次打开工具窗口会预置 6 个通用默认标的（上证指数、深证成指、贵州茅台、腾讯控股、科创50ETF、纳斯达克），直接可用；老版本升级会自动把原来的自选股迁入默认分组「自选」。
+
+### 方式二：JetBrains Marketplace
+
+IDEA → `Settings` → `Plugins` → `Marketplace` 搜 `StockView` → `Install` → 重启 IDE。
+（目前尚未上架，现阶段请用方式一安装。）
 
 ## 功能
 
@@ -75,11 +88,35 @@ IDEA → `Settings` → `Plugins` → 搜 `StockView` → `Install` → 重启 I
 > `v_pv_none_match`、东财返回 `TotalCount:0` —— 这个代码确实不存在（相邻的 `603459`
 > 红板科技、`603461` 都正常）。遇到这种情况插件会直接告诉你"没有找到"，而不是列表空白。
 
-### Cookie
+## 从东方财富获取 Cookie（可选，图文）
 
-东方财富的请求会带会话 cookie（`qgqp_b_id`）—— 浏览器访问 quote.eastmoney.com 时就是这个标识，
-带上它能让请求更像正常会话，降低被风控直接断连的概率。插件会自动维护一份 30 分钟有效期的会话 cookie，
-也可以在设置页粘贴你自己的 cookie（部分接口在特定出口 IP 下只认有效会话）。
+**先说清楚：Cookie 是可选项，不填也能正常用。** 实测东财行情接口并不强制校验 Cookie，真正的限流是按 IP
+的速率限制（见下文「限流」一节）。这段是给「某个出口 IP 只认浏览器会话」的情况准备的：把你自己浏览器访问
+quote.eastmoney.com 时带的 Cookie 粘进设置页，插件请求时就会带上它。Cookie 只保存在你本机的 IDEA 配置
+（`stockview.xml`）里，不会上传到别处。
+
+### 第 1 步：打开东方财富行情页，抓一条请求
+
+1. 用 Chrome / Edge 打开 <https://quote.eastmoney.com/>。
+2. 按 **F12**（或页面空白处右键 → **检查**）打开开发者工具。
+3. 切到 **网络（Network）** 面板，点一下 **Fetch/XHR** 筛选。
+4. 按 **F5** 刷新页面，在请求列表里找一条 `push2.eastmoney.com` 的请求（通常叫 `ulist.np/get?ut=…` 或 `trends2/get?…`），点它。
+
+![打开东方财富行情页，F12 → 网络 → 刷新 → 点一条 push2 请求](docs/images/cookie-1-open-network.png)
+
+### 第 2 步：复制 Cookie，粘贴到 StockView 设置页
+
+5. 右侧切到 **标头（Headers）** → 展开 **请求标头（Request Headers）** → 找到 **`Cookie:`** 这一行。**双击整行**复制，然后去掉开头的 `Cookie:` 前缀，只保留值（形如 `qgqp_b_id=2f8c…; ...`）。
+6. 回到 IDEA：`Settings → Tools → StockView` → 找到 **「自定义 Cookie（可选）」** 输入框，粘贴进去 → 点 **Apply**。
+
+![在请求标头里复制 Cookie，粘贴到 StockView 设置页](docs/images/cookie-2-copy-cookie.png)
+
+小提示：
+
+- 复制出来的 Cookie 是一串 `key=value; key=value` 文本，**不要带引号、不要带换行**；
+- 只保留 `qgqp_b_id=…` 这一段通常就够用（浏览器访问 quote.eastmoney.com 时就是它在起作用）；
+- Cookie 失效后（过一段时间 / 重新打开浏览器）按上面步骤重新复制一次即可；清空输入框就回到不带 Cookie 的模式；
+- Cookie 属于你浏览器的会话标识，**不要贴给别人的电脑，或提交到代码仓库**。
 
 ### 支持的标的类型
 
@@ -167,7 +204,7 @@ IDEA → `Settings` → `Plugins` → 搜 `StockView` → `Install` → 重启 I
 
 ### 踩过的坑（都已在代码里处理）
 
-- 东财请求必须带 `ut=fa5fd1943c7b386f172d6893dbfba10b`，否则服务端直接断开连接；
+- 东财的 `ut` 是页面公共 token（`fa5fd1943c7b386f172d6893dbfba10b`），实测低频下不带也能通，真正会带时用这个固定值；
 - 缺失数值用字符串 `"-"` 表示，不能当 0 处理；
 - secid 前缀：沪市 `1.`、深市/北交所 `0.`、港股 `116.`；
 - 腾讯行情是 **GBK** 编码，必须按 GBK 解码；
@@ -230,12 +267,6 @@ $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17.0.1'
 
 > 本机网络对 `services.gradle.org` 只有 ~7KB/s，所以 `gradle-wrapper.properties` 里的
 > distributionUrl 指向了腾讯云镜像；`settings.gradle.kts` 的依赖仓库也优先走阿里云镜像。
-
-## 安装
-
-IDE → Settings → Plugins → ⚙ → Install Plugin from Disk… → 选 `stockview-1.1.0.zip` → 重启 IDE。
-
-重启后：右侧工具窗口出现 **StockView**；底部状态栏出现行情条；`工具` 菜单里有四个动作。
 
 ## 兼容性
 
