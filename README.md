@@ -17,11 +17,11 @@
 1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载最新版的 `stockview-1.1.0.zip`（**不要解压**）。
 2. 打开 IDEA 设置：`File → Settings…`（Windows 快捷键 `Ctrl+Alt+S`；macOS `⌘,`）。
 
-![File → Settings…](docs/images/install-1-open-settings.png)
+![File → Settings…](https://cdn.jsdelivr.net/gh/chenguod/stockview@main/docs/images/install-1-file-settings.png)
 
 3. 左侧选 **Plugins**，点右上角齿轮 **⚙** → **Install Plugin from Disk…**。
 
-![Settings → Plugins → ⚙ → Install Plugin from Disk…](docs/images/install-2-install-from-disk.png)
+![Settings → Plugins → ⚙ → Install Plugin from Disk…](https://cdn.jsdelivr.net/gh/chenguod/stockview@main/docs/images/install-2-install-from-disk.png)
 
 4. 在文件选择框里选中 `stockview-1.1.0.zip` → 点 **Open**。
 5. 按提示点 **Restart IDE** 重启；重启后生效。
@@ -103,14 +103,14 @@ quote.eastmoney.com 时带的 Cookie 粘进设置页，插件请求时就会带�
 3. 切到 **网络（Network）** 面板，点一下 **Fetch/XHR** 筛选。
 4. 按 **F5** 刷新页面，在请求列表里找一条 `push2.eastmoney.com` 的请求（通常叫 `ulist.np/get?ut=…` 或 `trends2/get?…`），点它。
 
-![打开东方财富行情页，F12 → 网络 → 刷新 → 点一条 push2 请求](docs/images/cookie-1-open-network.png)
+![打开东方财富行情页，F12 → 网络 → 刷新 → 点一条 push2 请求](https://cdn.jsdelivr.net/gh/chenguod/stockview@main/docs/images/cookie-1-open-network.png)
 
 ### 第 2 步：复制 Cookie，粘贴到 StockView 设置页
 
 5. 右侧切到 **标头（Headers）** → 展开 **请求标头（Request Headers）** → 找到 **`Cookie:`** 这一行。**双击整行**复制，然后去掉开头的 `Cookie:` 前缀，只保留值（形如 `qgqp_b_id=2f8c…; ...`）。
 6. 回到 IDEA：`Settings → Tools → StockView` → 找到 **「自定义 Cookie（可选）」** 输入框，粘贴进去 → 点 **Apply**。
 
-![在请求标头里复制 Cookie，粘贴到 StockView 设置页](docs/images/cookie-2-copy-cookie.png)
+![在请求标头里复制 Cookie，粘贴到 StockView 设置页](https://cdn.jsdelivr.net/gh/chenguod/stockview@main/docs/images/cookie-2-copy-cookie.png)
 
 小提示：
 
