@@ -270,26 +270,37 @@ src/main/kotlin/com/bigfish/stockview/
 
 ## 发布到 GitHub / Marketplace
 
+### 自动发布（推荐）
+
+`.github/workflows/build.yml` 已经串好整条发布链：
+
+1. 改代码，并同步升版本号：`gradle.properties` 的 `pluginVersion`、`plugin.xml` 的 `<version>` 与 `<change-notes>`、`CHANGELOG.md`、README 里的 zip 名；
+2. 推送 `main`：CI 自动 `buildPlugin verifyPluginStructure` 并把产物作为 artifact 上传（不对外发布）；
+3. 打 tag 并推送（`git tag v1.2.2 && git push origin v1.2.2`）：CI 自动构建、把 `build/dist/stockview-<version>.zip` 挂到 GitHub Release（workflow 里已声明 `permissions: contents: write`）、再上传到 JetBrains Marketplace 送审（`POST https://plugins.jetbrains.com/api/updates/upload`，`Authorization: Bearer` + `xmlId=com.bigfish.stockview` + zip）。
+
+需要配置：仓库 `Settings → Secrets and variables → Actions` 里添加 secret `JETBRAINS_TOKEN`，值为 [plugins.jetbrains.com/author/me/tokens](https://plugins.jetbrains.com/author/me/tokens) 生成的 Permanent Token。
+首次上架必须先在 Marketplace 网页手动上传一次，之后才能用 API 更新版本；**每个版本号只能上传一次**（重复会报 `already contains version`），新版本同样需要审核。
+
+### 手动发布（备用）
+
 ```powershell
 # 1. 构建
 .\gradlew.bat buildPlugin verifyPluginStructure smokeTest
 
-# 2. 发布（建仓库 → 推 main → 打 v1.2.1 标签 → 建 Release 并挂 zip）
+# 2. 建仓库 → 推 main → 打 tag → 建 Release 并挂 zip（版本号读自 gradle.properties）
 $env:GH_TOKEN = '<your fine-grained PAT>'
 .\scripts\publish-github.ps1 -GitHubUser <你的用户名> -Token $env:GH_TOKEN
 ```
 
-Marketplace 上架需要先在 [plugins.jetbrains.com](https://plugins.jetbrains.com) 建好插件草稿、
-拿到 **upload token**，然后追加 `-MarketplaceUploadToken <token>` 参数；或直接用 REST 上传：
+单独把 zip 传到 Marketplace（与 CI 同一条 API）：
 
 ```powershell
-$uri = 'https://plugins.jetbrains.com/plugin/uploadPlugin'
-Invoke-RestMethod -Uri $uri -Method POST -ContentType 'multipart/form-data' `
-  -Form @{ plugin = Get-Item 'build\dist\stockview-1.2.1.zip'; channel = ''; token = '<upload token>' }
+curl.exe -sS --fail-with-body `
+  -H "Authorization: Bearer <Permanent Token>" `
+  -F "xmlId=com.bigfish.stockview" `
+  -F "file=@build\dist\stockview-1.2.1.zip" `
+  https://plugins.jetbrains.com/api/updates/upload
 ```
-
-仓库里还带了一条 GitHub Actions（`.github/workflows/build.yml`）：推送 tag 时自动构建并把 zip
-挂到 Release 上。
 
 ## License
 

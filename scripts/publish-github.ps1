@@ -112,19 +112,14 @@ if (-not $NoMarketplace) {
         Write-Host "   拿到 token 后重跑本脚本并加 -MarketplaceUploadToken <token>"
     } else {
         Write-Host "== 5/6 上传到 JetBrains Marketplace =="
-        $mbUri = 'https://plugins.jetbrains.com/plugin/uploadPlugin'
-        $mbParams = @{
-            Uri         = $mbUri
-            Method      = 'POST'
-            ContentType = 'multipart/form-data'
-            Form        = @{
-                plugin    = Get-Item $zip
-                channel   = ''
-                token     = $MarketplaceUploadToken
-            }
-        }
-        $mbResp = Invoke-RestMethod @mbParams
-        Write-Host "   Marketplace 已受理：$($mbResp | ConvertTo-Json -Compress)"
+        # 官方 Plugin Upload API：Authorization: Bearer + xmlId + file（curl.exe 在 PowerShell 5.1 也能用）
+        $mbResp = & curl.exe -sS --fail-with-body `
+            -H "Authorization: Bearer $MarketplaceUploadToken" `
+            -F "xmlId=com.bigfish.stockview" `
+            -F "file=@$zip" `
+            https://plugins.jetbrains.com/api/updates/upload
+        if ($LASTEXITCODE -ne 0) { throw "Marketplace 上传失败（见上方返回内容）" }
+        Write-Host "   Marketplace 已受理：$mbResp"
     }
 }
 
