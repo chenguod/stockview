@@ -1,5 +1,8 @@
+import org.gradle.api.file.RelativePath
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import java.io.File
+import java.net.URI
 import java.util.zip.ZipFile
 
 plugins {
@@ -11,18 +14,61 @@ group = providers.gradleProperty("pluginGroup").get()
 version = providers.gradleProperty("pluginVersion").get()
 
 /**
- * 编译目标直接指向本机安装的 IDEA，而不是从 JetBrains CDN 拉 600MB 的发行包。
- * 这样编译出来的字节码与用户实际运行的 IDE 完全一致。
+ * 在 Gradle 缓存里准备一份 Linux 版 IDEA 2022.3.3，只解压编译需要的 jar：
+ * lib 目录下的全部 jar 与 Kotlin 标准库（CI 的 ubuntu runner 上没有本机安装的 IDEA，靠它来编译）。
+ * 放在 ~/.gradle/caches 下，能被 GitHub Actions 的 actions/cache 缓存住。
  */
-val ideaHome: String = providers.gradleProperty("ideaHome")
-    .orElse("D:/cdd/IntelliJ IDEA 2022.3.3")
-    .get()
-val ideaLibDir = file("$ideaHome/lib")
-val ideaKotlinStdlib = file("$ideaHome/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar")
+fun provisionIdeaDistribution(gradleUserHome: File): File {
+    val version = "2022.3.3"
+    val cacheRoot = File(gradleUserHome, "caches/stockview-idea-sdk")
+    val sdkDir = File(cacheRoot, "ideaIC-$version")
+    if (File(sdkDir, "lib").isDirectory) return sdkDir
+
+    val url = "https://download.jetbrains.com/idea/ideaIC-$version.tar.gz"
+    val archive = File(cacheRoot, "ideaIC-$version.tar.gz")
+    cacheRoot.mkdirs()
+    println("StockView: 未找到本机 IDEA 安装目录，下载编译用发行包 $url …")
+    val conn = URI(url).toURL().openConnection()
+    conn.connectTimeout = 30_000
+    conn.readTimeout = 120_000
+    conn.getInputStream().use { input -> archive.outputStream().use { out -> input.copyTo(out) } }
+    println("StockView: 下载完成（${archive.length() / 1024 / 1024} MB），解压 lib/*.jar …")
+
+    val tmp = File(cacheRoot, "extract-tmp")
+    if (tmp.exists()) tmp.deleteRecursively()
+    tmp.mkdirs()
+    project.copy {
+        from(project.tarTree(project.resources.gzip(archive)))
+        include("*/lib/*.jar")
+        include("*/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar")
+        includeEmptyDirs = false
+        eachFile { relativePath = RelativePath(relativePath.isFile, *relativePath.segments.drop(1).toTypedArray()) }
+        into(tmp)
+    }
+    if (sdkDir.exists()) sdkDir.deleteRecursively()
+    tmp.renameTo(sdkDir)
+    archive.delete()
+    return sdkDir
+}
+
+/**
+ * 编译目标优先指向本机安装的 IDEA（gradle.properties 的 ideaHome / 环境变量 IDEA_HOME），
+ * 字节码与用户实际运行的 IDE 完全一致；本机没有时（如在 CI 上）自动下载 Linux 发行版到缓存。
+ */
+val ideaHomeProp: String? = providers.gradleProperty("ideaHome").orNull
+val ideaHome: String? = listOfNotNull(
+    ideaHomeProp,
+    System.getenv("IDEA_HOME"),
+    System.getProperty("idea.home.path"),
+).firstOrNull { File(it, "lib").isDirectory }
+
+val ideaDir: File = if (ideaHome != null) File(ideaHome) else provisionIdeaDistribution(gradle.gradleUserHomeDir)
+val ideaLibDir: File = File(ideaDir, "lib")
+val ideaKotlinStdlib: File = File(ideaDir, "plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar")
 
 if (!ideaLibDir.isDirectory) {
     throw GradleException(
-        "找不到 IDEA 安装目录：$ideaHome\n" +
+        "找不到 IDEA 编译依赖：${ideaLibDir.absolutePath}\n" +
             "请在 gradle.properties 里设置 ideaHome=你的 IntelliJ IDEA 安装路径"
     )
 }
