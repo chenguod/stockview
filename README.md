@@ -14,16 +14,16 @@
 
 ### 方式一：装 Release 的 zip（推荐）
 
-1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载最新版的 `stockview-1.2.2.zip`（**不要解压**）。
+1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载最新版的 `stockview-1.2.3.zip`（**不要解压**）。
 2. 打开 IDEA 设置：`File → Settings…`（Windows 快捷键 `Ctrl+Alt+S`；macOS `⌘,`）。
 
-![File → Settings…](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.2/docs/images/install-1-file-settings.png)
+![File → Settings…](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.3/docs/images/install-1-file-settings.png)
 
 3. 左侧选 **Plugins**，点右上角齿轮 **⚙** → **Install Plugin from Disk…**。
 
-![Settings → Plugins → ⚙ → Install Plugin from Disk…](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.2/docs/images/install-2-install-from-disk.png)
+![Settings → Plugins → ⚙ → Install Plugin from Disk…](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.3/docs/images/install-2-install-from-disk.png)
 
-4. 在文件选择框里选中 `stockview-1.2.2.zip` → 点 **Open**。
+4. 在文件选择框里选中 `stockview-1.2.3.zip` → 点 **Open**。
 5. 按提示点 **Restart IDE** 重启；重启后生效。
 
 重启后你会看到：右侧边栏出现 **StockView** 工具窗口，底部状态栏出现行情条，`Tools` 菜单多出 4 个动作（打开 / 添加 / 删除 / 刷新）。
@@ -89,14 +89,14 @@ quote.eastmoney.com 时带的 Cookie 粘进设置页，插件请求时就会带�
 3. 切到 **网络（Network）** 面板，点一下 **Fetch/XHR** 筛选。
 4. 按 **F5** 刷新页面，在请求列表里找一条 `push2.eastmoney.com` 的请求（通常叫 `ulist.np/get?ut=…` 或 `trends2/get?…`），点它。
 
-![打开东方财富行情页，F12 → 网络 → 刷新 → 点一条 push2 请求](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.2/docs/images/cookie-1-open-network.png)
+![打开东方财富行情页，F12 → 网络 → 刷新 → 点一条 push2 请求](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.3/docs/images/cookie-1-open-network.png)
 
 ### 第 2 步：复制 Cookie，粘贴到 StockView 设置页
 
 5. 右侧切到 **标头（Headers）** → 展开 **请求标头（Request Headers）** → 找到 **`Cookie:`** 这一行。**双击整行**复制，然后去掉开头的 `Cookie:` 前缀，只保留值（形如 `qgqp_b_id=2f8c…; ...`）。
 6. 回到 IDEA：`Settings → Tools → StockView` → 找到 **「自定义 Cookie（可选）」** 输入框，粘贴进去 → 点 **Apply**。
 
-![在请求标头里复制 Cookie，粘贴到 StockView 设置页](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.2/docs/images/cookie-2-copy-cookie.png)
+![在请求标头里复制 Cookie，粘贴到 StockView 设置页](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.3/docs/images/cookie-2-copy-cookie.png)
 
 小提示：
 
@@ -166,6 +166,19 @@ quote.eastmoney.com 时带的 Cookie 粘进设置页，插件请求时就会带�
 - 被打断时的行为：指数退避（3s → 12s → 24s → … → 5min 封顶）+ 东财冷却 5 分钟 + 自动切腾讯源，
   界面上会标出数据滞后多少分钟，不会拿延迟价冒充实时价。
 
+### 出现「东方财富 返回空数据」/ 数据长时间不动：去浏览器过一次人机验证
+
+典型现象：
+
+- 状态栏红字 `● 东方财富 返回空数据`，表格停在最后一次成功获取的时间（详情区标 `⚠ 数据滞后 N 分钟`），点「刷新」也不动；
+- 分时图底部显示 `加载失败: GET failed: https://push2his.eastmoney.com/...`。
+
+原因：东方财富的风控弹了人机验证（把刷新间隔调到 **1 秒**、或同一出口 IP 短时间请求过多之后很常见）。
+
+**解决办法**：在**本机浏览器**访问东方财富（如 <https://quote.eastmoney.com/> ），页面会弹出验证窗口/验证码，按提示手动完成验证；验证通过后回到 IDEA 点一下「刷新」（或等下一轮轮询），东方财富通道即可恢复正常，**不需要重启 IDE，也不用改任何配置**。
+
+> 建议把工具栏「间隔」调回默认的 **3 秒**，并把「轮询数据源」保持为「自动（东财优先，腾讯兜底）」：即使东财偶尔要求验证，插件也会先用腾讯兜底顶着，不至于整张表卡在旧数据上。
+
 ### 单只标的这一轮没取到数据时会怎样
 
 不会出现「整行空白不知道是哪只」：
@@ -220,7 +233,7 @@ quote.eastmoney.com 时带的 Cookie 粘进设置页，插件请求时就会带�
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17.0.1'
 .\gradlew.bat clean buildPlugin verifyPluginStructure
 
-# 产物：build\dist\stockview-1.2.2.zip
+# 产物：build\dist\stockview-1.2.3.zip
 ```
 
 `verifyPluginStructure` 会解析 `plugin.xml`，逐个核对其中声明的类是否真的存在于产物 jar 里，
@@ -276,7 +289,7 @@ src/main/kotlin/com/bigfish/stockview/
 
 1. 改代码，并同步升版本号：`gradle.properties` 的 `pluginVersion`、`plugin.xml` 的 `<version>` 与 `<change-notes>`、`CHANGELOG.md`、README 里的 zip 名；
 2. 推送 `main`：CI 自动 `buildPlugin verifyPluginStructure` 并把产物作为 artifact 上传（不对外发布）；
-3. 打 tag 并推送（`git tag v1.2.2 && git push origin v1.2.2`）：CI 自动构建、把 `build/dist/stockview-<version>.zip` 挂到 GitHub Release（workflow 里已声明 `permissions: contents: write`）、再上传到 JetBrains Marketplace 送审（`POST https://plugins.jetbrains.com/api/updates/upload`，`Authorization: Bearer` + `xmlId=com.bigfish.stockview` + zip）。
+3. 打 tag 并推送（`git tag v1.2.3 && git push origin v1.2.3`）：CI 自动构建、把 `build/dist/stockview-<version>.zip` 挂到 GitHub Release（workflow 里已声明 `permissions: contents: write`）、再上传到 JetBrains Marketplace 送审（`POST https://plugins.jetbrains.com/api/updates/upload`，`Authorization: Bearer` + `xmlId=com.bigfish.stockview` + zip）。
 
 需要配置：仓库 `Settings → Secrets and variables → Actions` 里添加 secret `JETBRAINS_TOKEN`，值为 [plugins.jetbrains.com/author/me/tokens](https://plugins.jetbrains.com/author/me/tokens) 生成的 Permanent Token。
 首次上架必须先在 Marketplace 网页手动上传一次，之后才能用 API 更新版本；**每个版本号只能上传一次**（重复会报 `already contains version`），新版本同样需要审核。
@@ -298,7 +311,7 @@ $env:GH_TOKEN = '<your fine-grained PAT>'
 curl.exe -sS --fail-with-body `
   -H "Authorization: Bearer <Permanent Token>" `
   -F "xmlId=com.bigfish.stockview" `
-  -F "file=@build\dist\stockview-1.2.2.zip" `
+  -F "file=@build\dist\stockview-1.2.3.zip" `
   https://plugins.jetbrains.com/api/updates/upload
 ```
 

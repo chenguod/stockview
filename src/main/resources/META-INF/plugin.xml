@@ -1,10 +1,14 @@
 <idea-plugin>
     <id>com.bigfish.stockview</id>
     <name>StockView</name>
-    <version>1.2.2</version>
+    <version>1.2.3</version>
     <vendor email="chen_gd@suixingpay.com">bigfish</vendor>
 
     <change-notes><![CDATA[
+    <h3>1.2.3</h3>
+    <ul>
+      <li>插件描述新增排查提示：状态栏「东方财富 返回空数据」/ 数据长时间不刷新时，用本机浏览器访问东方财富完成人机验证后点「刷新」即可恢复</li>
+    </ul>
     <h3>1.2.2</h3>
     <ul>
       <li>移除对已废弃平台 API（com.intellij.util.proxy.CommonProxy）的引用，改用 JDK 默认 ProxySelector：消除 Plugin Verifier 的 deprecated API 警告，代理设置仍然跟随 IDE</li>
@@ -40,6 +44,8 @@
     StockView is a real-time stock quotes plugin for IntelliJ IDEA: A-share, Hong Kong and Beijing Stock Exchange quotes, ETFs and indices, a status bar ticker, candlestick and intraday charts, and a watchlist with search, ordering, pinning and groups. Data comes from public Eastmoney and Tencent quote APIs, no key or login required.
     <br/><br/>
     在 IDE 里盯盘：A股 / 港股 / 北交所实时行情，秒级刷新。工具窗口自选股列表（最新价、涨跌幅、成交量额、换手率、市盈率），状态栏行情条，搜索添加自选股（代码 / 中文名 / 拼音首字母），自绘日K（蜡烛 + MA5/10/20 + 成交量）与分时（价格线 + 均价线）。
+    <br/><br/>
+    <b>排查提示：</b>如果状态栏显示「东方财富 返回空数据」、行情长时间不刷新（详情区提示数据滞后）或分时图加载失败，通常是东方财富弹出了人机验证：在<b>本机浏览器</b>访问 https://quote.eastmoney.com/ ，按弹出的验证窗口完成手动验证，再回到 IDEA 点一下「刷新」即可恢复正常，无需重启 IDE。建议把刷新间隔保持为默认的 3 秒，并把「轮询数据源」保持为「自动（东财优先，腾讯兜底）」。
     ]]></description>
 
     <idea-version since-build="223"/>
