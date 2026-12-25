@@ -1,10 +1,14 @@
 <idea-plugin>
     <id>com.bigfish.stockview</id>
     <name>StockView</name>
-    <version>1.2.0</version>
+    <version>1.2.1</version>
     <vendor email="chen_gd@suixingpay.com">bigfish</vendor>
 
     <change-notes><![CDATA[
+    <h3>1.2.1</h3>
+    <ul>
+      <li>修复插件描述不符合 Marketplace 校验（描述需以英文开头）的问题，首次上架 JetBrains Marketplace</li>
+    </ul>
     <h3>1.2.0</h3>
     <ul>
       <li>移除恒生（本机连接器）通道：只保留东方财富 + 腾讯财经两个公网源</li>
@@ -29,14 +33,9 @@
     ]]></change-notes>
 
     <description><![CDATA[
-    <p><b>StockView</b> —— 在 IDE 里盯盘：A股 / 港股 / 北交所实时行情，秒级刷新。</p>
-    <ul>
-      <li>工具窗口自选股列表：最新价、涨跌幅、成交量额、换手率、市盈率</li>
-      <li>状态栏行情条，不开窗口也能看到价格</li>
-      <li>搜索添加自选股：代码、中文名、拼音首字母都支持</li>
-      <li>自绘日K（蜡烛 + MA5/10/20 + 成交量）与分时（价格线 + 均价线）</li>
-      <li>数据源：东方财富公开行情接口，无需 key、无需登录</li>
-    </ul>
+    StockView is a real-time stock quotes plugin for IntelliJ IDEA: A-share, Hong Kong and Beijing Stock Exchange quotes, ETFs and indices, a status bar ticker, candlestick and intraday charts, and a watchlist with search, ordering, pinning and groups. Data comes from public Eastmoney and Tencent quote APIs, no key or login required.
+    <br/><br/>
+    在 IDE 里盯盘：A股 / 港股 / 北交所实时行情，秒级刷新。工具窗口自选股列表（最新价、涨跌幅、成交量额、换手率、市盈率），状态栏行情条，搜索添加自选股（代码 / 中文名 / 拼音首字母），自绘日K（蜡烛 + MA5/10/20 + 成交量）与分时（价格线 + 均价线）。
     ]]></description>
 
     <idea-version since-build="223"/>
