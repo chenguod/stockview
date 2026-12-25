@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.4
+
+### 文档
+
+- 插件介绍（plugin.xml 的 description，同步展示在 Marketplace 的 Overview 页）改为「常见问题 FAQ」排版：东财弹人机验证怎么恢复、刷新间隔建议、腾讯兜底说明、是否需要 Key
+
 ## 1.2.3
 
 ### 文档
