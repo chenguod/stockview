@@ -116,8 +116,11 @@ object Http {
     /**
      * 决定这次请求走不走代理。
      *
-     * AUTO 模式复用 IDE 自己的代理选择器（`CommonProxy`），所以只要用户在
-     * 设置 → HTTP Proxy 里配了代理，插件就自动跟上；IDE 没配时退回直连。
+     * AUTO 模式跟随 IDE 的 HTTP Proxy 设置：IDEA 启动时已把自己的代理选择器
+     * （CommonProxy / IdeaWideProxySelector）装成了 JVM 默认 ProxySelector，
+     * 这里直接用标准库的 [java.net.ProxySelector.getDefault]，不引用平台内部类
+     * （`com.intellij.util.proxy.CommonProxy` 在 2024.2 起已被标记为废弃）。
+     * IDE 没配代理时默认选择器返回 DIRECT，等价于直连。
      */
     private fun resolveProxy(target: URL): java.net.Proxy? {
         return try {
@@ -132,12 +135,12 @@ object Http {
                     )
                 }
                 else -> {
-                    val selected = com.intellij.util.proxy.CommonProxy.getInstance().select(target)
+                    val selected = java.net.ProxySelector.getDefault()?.select(target.toURI())
                     selected?.firstOrNull { it.type() != java.net.Proxy.Type.DIRECT }
                 }
             }
         } catch (e: Throwable) {
-            // IDE 平台 API 在非 IDE 环境不可用 → 退回直连
+            // 平台/URL 解析异常 → 退回直连
             null
         }
     }

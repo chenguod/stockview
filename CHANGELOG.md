@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.2
+
+### 修复
+
+- 移除对已废弃的平台 API `com.intellij.util.proxy.CommonProxy` 的引用，改用 JDK 默认 `ProxySelector`（IDEA 启动时已把 IDE 代理选择器装成默认值）；代理「自动（跟随 IDE）」行为不变
+- Plugin Verifier（IC-242.26775.15）复跑结果：Compatible，无 deprecated API 用法
+
 ## 1.2.1
 
 ### 修复

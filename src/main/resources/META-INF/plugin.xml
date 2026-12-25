@@ -1,10 +1,14 @@
 <idea-plugin>
     <id>com.bigfish.stockview</id>
     <name>StockView</name>
-    <version>1.2.1</version>
+    <version>1.2.2</version>
     <vendor email="chen_gd@suixingpay.com">bigfish</vendor>
 
     <change-notes><![CDATA[
+    <h3>1.2.2</h3>
+    <ul>
+      <li>移除对已废弃平台 API（com.intellij.util.proxy.CommonProxy）的引用，改用 JDK 默认 ProxySelector：消除 Plugin Verifier 的 deprecated API 警告，代理设置仍然跟随 IDE</li>
+    </ul>
     <h3>1.2.1</h3>
     <ul>
       <li>修复插件描述不符合 Marketplace 校验（描述需以英文开头）的问题，首次上架 JetBrains Marketplace</li>
