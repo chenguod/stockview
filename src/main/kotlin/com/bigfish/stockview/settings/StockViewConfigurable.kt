@@ -4,7 +4,6 @@ import com.bigfish.stockview.core.QuoteService
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.Configurable
 import com.intellij.ui.components.JBLabel
-import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBTextField
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.util.ui.FormBuilder
@@ -23,8 +22,6 @@ class StockViewConfigurable : Configurable {
     private val statusCombo = ComboBox(arrayOf("关闭", "只显示第一只", "显示前 3 只"))
     private val sourceCombo = ComboBox(arrayOf("自动（东财优先，腾讯兜底）", "仅东方财富", "仅腾讯财经"))
     private val cookieField = JBTextField(40)
-    private val hengshengCheck = JBCheckBox("详情层优先使用恒生（本机连接器，需 MiniMax Code 在运行）", true)
-    private val cliField = JBTextField(40)
     private val proxyCombo = ComboBox(arrayOf("自动（跟随 IDE 的 HTTP 代理设置）", "手动指定", "直连（不用代理）"))
     private val proxyHostField = JBTextField(20)
     private val proxyPortField = JBTextField(8)
@@ -41,8 +38,6 @@ class StockViewConfigurable : Configurable {
         panel.addLabeledComponent(JBLabel("状态栏行情"), statusCombo)
         panel.addLabeledComponent(JBLabel("轮询数据源"), sourceCombo)
         panel.addLabeledComponent(JBLabel("自定义 Cookie（可选）"), cookieField)
-        panel.addComponent(hengshengCheck)
-        panel.addLabeledComponent(JBLabel("恒生 CLI 路径（空=自动）"), cliField)
         panel.addLabeledComponent(JBLabel("网络代理"), proxyCombo)
         panel.addLabeledComponent(JBLabel("代理地址"), proxyHostField)
         panel.addLabeledComponent(JBLabel("代理端口"), proxyPortField)
@@ -60,8 +55,6 @@ class StockViewConfigurable : Configurable {
             statusCombo.selectedIndex != statusIndex(state.statusBarMode) ||
             sourceCombo.selectedIndex != sourceIndex(state.sourceMode) ||
             cookieField.text.trim() != state.customCookie.trim() ||
-            hengshengCheck.isSelected != state.useHengsheng ||
-            cliField.text.trim() != state.hengshengCliPath.trim() ||
             proxyCombo.selectedIndex != proxyIndex(state.proxyMode) ||
             proxyHostField.text.trim() != state.proxyHost.trim() ||
             proxyPortField.text.trim() != state.proxyPort.toString()
@@ -75,8 +68,6 @@ class StockViewConfigurable : Configurable {
         state.statusBarMode = modeOf(statusCombo.selectedIndex)
         state.sourceMode = sourceModeOf(sourceCombo.selectedIndex)
         state.customCookie = cookieField.text.trim()
-        state.useHengsheng = hengshengCheck.isSelected
-        state.hengshengCliPath = cliField.text.trim()
         state.proxyMode = proxyModeOf(proxyCombo.selectedIndex)
         state.proxyHost = proxyHostField.text.trim()
         state.proxyPort = proxyPortField.text.trim().toIntOrNull() ?: 0
@@ -93,8 +84,6 @@ class StockViewConfigurable : Configurable {
         statusCombo.selectedIndex = statusIndex(state.statusBarMode)
         sourceCombo.selectedIndex = sourceIndex(state.sourceMode)
         cookieField.text = state.customCookie
-        hengshengCheck.isSelected = state.useHengsheng
-        cliField.text = state.hengshengCliPath
         proxyCombo.selectedIndex = proxyIndex(state.proxyMode)
         proxyHostField.text = state.proxyHost
         proxyPortField.text = state.proxyPort.toString()

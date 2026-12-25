@@ -70,15 +70,10 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
     private var updatingGroups = false
 
     /**
-     * 三条异步取数路径各自的令牌。
-     *
-     * 踩过的坑：三条路径共用一个 `requestId` 时，恒生慢路径会先把计数器加一，
-     * 于是公网快路径回来时发现"令牌不匹配"就把结果丢掉——表现就是
-     * **点了别的股票，下面的分时图不切换**（只有恒生成功时才会切）。
+     * 图表异步取数的令牌：切换标的后旧请求回来时令牌已变，结果直接丢弃，
+     * 避免**点了别的股票，下面的图却被上一只的慢响应覆盖**。
      */
     private var chartFastToken = 0
-    private var chartSlowToken = 0
-    private var refineToken = 0
 
     /** A 股习惯：红涨绿跌。 */
     private val upColor = JBColor(Color(0xE1, 0x4C, 0x4C), Color(0xE1, 0x4C, 0x4C))
@@ -449,28 +444,6 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
         // 标题立即切到新标的（用缓存里的行情），不等网络
         updateDetail()
         loadChart()
-        refineWithHengsheng(symbol)
-    }
-
-    /**
-     * 用恒生（本机连接器）再取一次权威快照覆盖缓存。
-     * 恒生一次调用约 3 秒，所以放在后台线程，且失败不阻塞任何东西。
-     */
-    private fun refineWithHengsheng(symbol: StockSymbol) {
-        val token = ++refineToken
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val refined = try {
-                service.refineWithHengsheng(symbol)
-            } catch (e: Exception) {
-                null
-            } ?: return@executeOnPooledThread
-            ApplicationManager.getApplication().invokeLater {
-                if (token != refineToken) return@invokeLater
-                if (currentSymbol?.canonical != symbol.canonical) return@invokeLater
-                service.overrideQuote(refined)
-                updateDetail()
-            }
-        }
     }
 
     private fun selectSymbol(symbol: StockSymbol) {
@@ -484,10 +457,7 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
 
     private fun loadChart() {
         val symbol = currentSymbol ?: return
-        // 三条异步路径各自独立的令牌：共用一个令牌会让「恒生慢路径」把
-        // 「公网快路径」的结果作废，表现为点了股票图表不切换。
         val fastToken = ++chartFastToken
-        val slowToken = ++chartSlowToken
         val mode = if (viewCombo.selectedIndex == 1) ChartPanel.Mode.TREND else ChartPanel.Mode.DAY
         val fq = fqCombo.selectedIndex
         val limit = StockViewSettings.getInstance().state.klineLimit
@@ -527,32 +497,6 @@ class StockPanel(private val project: Project) : JPanel(BorderLayout()), com.int
             }
         }
 
-        // 慢路径：恒生（本机）权威数据到了就替换上面的结果
-        ApplicationManager.getApplication().executeOnPooledThread {
-            try {
-                if (mode == ChartPanel.Mode.DAY) {
-                    val candles = service.loadKlineFromHengsheng(symbol, klt = 101, fq = fq, limit = limit)
-                    if (candles.isEmpty()) return@executeOnPooledThread
-                    ApplicationManager.getApplication().invokeLater {
-                        if (slowToken != chartSlowToken) return@invokeLater
-                        chart.candles = candles
-                        chart.repaint()
-                        updateDetail()
-                    }
-                } else {
-                    val trends = service.loadTrendsFromHengsheng(symbol)
-                    if (trends.isEmpty()) return@executeOnPooledThread
-                    ApplicationManager.getApplication().invokeLater {
-                        if (slowToken != chartSlowToken) return@invokeLater
-                        chart.trends = trends
-                        chart.repaint()
-                        updateDetail()
-                    }
-                }
-            } catch (e: Exception) {
-                // 恒生不可用时保持公网结果，不打扰用户
-            }
-        }
     }
 
     private fun onQuotesUpdated() {

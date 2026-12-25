@@ -27,13 +27,13 @@ import javax.swing.table.DefaultTableModel
 /**
  * 自选股搜索：代码、中文名、拼音首字母（茅台 / gzmt / 600519 / 00700）。
  *
- * 搜索链路（2026-11-26 重做）：
+ * 搜索链路：
  *  1. 快源并行（东财 + 腾讯，3.5 秒预算）—— 东财被限流时自动跳过；
  *  2. 没命中就**按代码直查行情库**—— 搜索索引对新代码会滞后，行情库不会；
- *  3. 还没命中再用恒生连接器后台兜底。
+ *  3. 都没命中就明确告诉你「没有找到」。
  *
- * 之前是串行「恒生 → 东财 → 腾讯」，恒生一次 3 秒、东财被限流时超时 20 秒，
- * 表现就是「输入了却什么都没出来」，用户分不清是搜错了还是插件坏了。
+ * 之前串行查东财，被限流时要超时 20 秒，表现就是「输入了却什么都没出来」，
+ * 用户分不清是搜错了还是插件坏了。
  */
 class SymbolSearchDialog(private val project: Project) : DialogWrapper(project) {
 
@@ -158,23 +158,8 @@ class SymbolSearchDialog(private val project: Project) : DialogWrapper(project) 
             return
         }
 
-        // 3) 恒生连接器后台兜底
-        setStatus("搜索索引未命中，正在用恒生连接器查…")
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val hits = try {
-                service.searchHengsheng(keyword, 20)
-            } catch (e: Exception) {
-                emptyList()
-            }
-            ApplicationManager.getApplication().invokeLater {
-                if (token != searchToken || isDisposed) return@invokeLater
-                if (hits.isNotEmpty()) {
-                    showResults(hits, "恒生连接器命中 ${hits.size} 条")
-                } else {
-                    setStatus("没有找到与「$keyword」匹配的标的。\nA 股填 6 位代码（如 600519），港股填 5 位（如 00700），也可以直接输入中文名或拼音首字母。")
-                }
-            }
-        }
+        // 3) 快源与代码直查都没命中 → 明确告知没有找到
+        setStatus("没有找到与「$keyword」匹配的标的。\nA 股填 6 位代码（如 600519），港股填 5 位（如 00700），也可以直接输入中文名或拼音首字母。")
     }
 
     private fun showResults(results: List<SearchHit>, status: String) {

@@ -110,17 +110,13 @@ class QuoteService : Disposable {
         }
     }
 
-    /** 把设置里的 cookie / 代理 / CLI 路径应用到运行时。 */
+    /** 把设置里的 cookie / 代理应用到运行时。 */
     fun applyRuntimeSettings() {
         val state = StockViewSettings.getInstance().state
         Http.customCookie = state.customCookie.ifBlank { null }
         Http.proxyMode = state.proxyMode
         Http.proxyHost = state.proxyHost
         Http.proxyPort = state.proxyPort
-        if (state.hengshengCliPath.isNotBlank()) {
-            HengshengLocal.cliPath = state.hengshengCliPath
-            HengshengLocal.resetCliProbe()
-        }
     }
 
     fun stop() {
@@ -179,29 +175,6 @@ class QuoteService : Disposable {
     fun quote(symbol: StockSymbol): Quote? = quotes[symbol.canonical]
 
     fun allQuotes(): Map<String, Quote> = quotes
-
-    /**
-     * 用一次更权威的快照覆盖缓存中的某只标的（恒生校准用）。
-     * 保留公网源提供的名称与估值等展示字段，只让恒生的价格/量额生效。
-     */
-    fun overrideQuote(quote: Quote) {
-        val existing = quotes[quote.symbol.canonical]
-        val merged = if (existing == null) {
-            quote
-        } else {
-            quote.copy(
-                name = existing.name,
-                turnoverRate = quote.turnoverRate ?: existing.turnoverRate,
-                volumeRatio = existing.volumeRatio,
-                pe = quote.pe ?: existing.pe,
-                pb = quote.pb ?: existing.pb,
-                totalCap = existing.totalCap,
-                floatCap = existing.floatCap,
-            )
-        }
-        quotes = quotes + (merged.symbol.canonical to merged)
-        notifyListeners()
-    }
 
     /**
      * 自选股/分组发生变更后的统一收尾。
@@ -332,27 +305,13 @@ class QuoteService : Disposable {
 
     // ------------------------------------------------------------- 数据源调度
 
-    /**
-     * 轮询用的公网源：秒级刷新必须走 HTTP，恒生一次调用约 3 秒，跑不起轮询。
-     */
+    /** 轮询用的公网源：东财主源，腾讯兜底（按设置页的数据源选项）。 */
     fun providers(): List<MarketDataProvider> =
         when (StockViewSettings.getInstance().state.sourceMode) {
             "EASTMONEY" -> listOf(Eastmoney)
             "TENCENT" -> listOf(Tencent)
             else -> listOf(Eastmoney, Tencent)
         }
-
-    /**
-     * 详情用的源：恒生（本机连接器）优先，字段最权威且带 asOf / isFinal 标注；
-     * 失败自动回退公网源。
-     */
-    fun detailProviders(): List<MarketDataProvider> {
-        val base = providers().toMutableList()
-        if (StockViewSettings.getInstance().state.useHengsheng) {
-            base.add(0, HengshengLocal)
-        }
-        return base
-    }
 
     /** 快路径：只用公网源（秒级返回），图表先用它画出来。 */
     fun loadKlineFast(symbol: StockSymbol, klt: Int = 101, fq: Int = 1, limit: Int = 120): List<Candle> {
@@ -386,33 +345,10 @@ class QuoteService : Disposable {
         return emptyList()
     }
 
-    /** 慢路径：恒生权威数据（单次约 3 秒），到了就替换快路径的结果。 */
-    fun loadKlineFromHengsheng(symbol: StockSymbol, klt: Int = 101, fq: Int = 1, limit: Int = 120): List<Candle> {
-        if (!StockViewSettings.getInstance().state.useHengsheng) return emptyList()
-        return HengshengLocal.kline(symbol, klt, fq, limit)
-    }
-
-    fun loadTrendsFromHengsheng(symbol: StockSymbol): List<TrendPoint> {
-        if (!StockViewSettings.getInstance().state.useHengsheng) return emptyList()
-        return HengshengLocal.trends(symbol)
-    }
-
-    /** 用恒生精确校准一只标的（点击详情时调用）。失败返回 null，不影响公网数据。 */
-    fun refineWithHengsheng(symbol: StockSymbol): Quote? {
-        if (!StockViewSettings.getInstance().state.useHengsheng) return null
-        if (symbol.market != MarketKind.SH && symbol.market != MarketKind.SZ) return null
-        return try {
-            HengshengLocal.quotes(listOf(symbol))[symbol.canonical]
-        } catch (e: Exception) {
-            log.debug("恒生校准失败", e)
-            null
-        }
-    }
-
-    /** K 线：先试详情源（含恒生），失败自动降级。调用方需保证不在 EDT 上执行。 */
+    /** K 线：按数据源顺序（东财 → 腾讯）自动降级。调用方需保证不在 EDT 上执行。 */
     fun loadKline(symbol: StockSymbol, klt: Int = 101, fq: Int = 1, limit: Int = 120): List<Candle> {
         var lastError: Exception? = null
-        for (provider in detailProviders()) {
+        for (provider in providers()) {
             try {
                 val candles = provider.kline(symbol, klt, fq, limit)
                 if (candles.isNotEmpty()) {
@@ -431,7 +367,7 @@ class QuoteService : Disposable {
     /** 分时：同 [loadKline]。 */
     fun loadTrends(symbol: StockSymbol): List<TrendPoint> {
         var lastError: Exception? = null
-        for (provider in detailProviders()) {
+        for (provider in providers()) {
             try {
                 val trends = provider.trends(symbol)
                 if (trends.isNotEmpty()) {
@@ -450,9 +386,8 @@ class QuoteService : Disposable {
     /**
      * 关键词搜索：**快源并行**，每个源都有时间预算，谁先回来先用谁的。
      *
-     * 之前是串行「恒生 → 东财 → 腾讯」，恒生一次 3 秒、东财被限流时会超时 20 秒，
-     * 结果就是搜索框里看着像"卡死"。现在：东财/腾讯并行跑（东财在冷却期直接跳过），
-     * 整体预算 3.5 秒；恒生不参与搜索（慢且只覆盖沪深A股），只作为后台兜底。
+     * 东财 / 腾讯并行跑（东财在冷却期直接跳过），整体预算 3.5 秒；
+     * 搜不到时由调用方再走「按代码直查行情库」。
      */
     fun searchFast(query: String, limit: Int = 20): List<SearchHit> {
         val providers = mutableListOf<MarketDataProvider>()
@@ -513,18 +448,12 @@ class QuoteService : Disposable {
         )
     }
 
-    /** 恒生兜底搜索（慢，放后台跑）。 */
-    fun searchHengsheng(query: String, limit: Int = 20): List<SearchHit> {
-        if (!StockViewSettings.getInstance().state.useHengsheng) return emptyList()
-        return HengshengLocal.search(query, limit)
-    }
-
     /** 搜索：同 [loadKline]。 */
     fun search(query: String, limit: Int = 20): List<SearchHit> {
         val fast = searchFast(query, limit)
         if (fast.isNotEmpty()) return fast
         var lastError: Exception? = null
-        for (provider in detailProviders()) {
+        for (provider in providers()) {
             try {
                 val hits = provider.search(query, limit)
                 if (hits.isNotEmpty()) {

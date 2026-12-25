@@ -55,14 +55,6 @@ class StockViewSettings : PersistentStateComponent<StockViewSettings.State> {
         @JvmField
         var customCookie: String = ""
 
-        /** 详情层是否优先用恒生（本机连接器）。 */
-        @JvmField
-        var useHengsheng: Boolean = true
-
-        /** 恒生 CLI 路径，空表示自动探测。 */
-        @JvmField
-        var hengshengCliPath: String = ""
-
         /** 代理模式：AUTO 跟随 IDE 设置 / MANUAL 手填 / DIRECT 直连。 */
         @JvmField
         var proxyMode: String = "AUTO"

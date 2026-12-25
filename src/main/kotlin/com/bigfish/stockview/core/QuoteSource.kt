@@ -12,7 +12,6 @@ package com.bigfish.stockview.core
 enum class QuoteSource(val label: String, val homepage: String) {
     EASTMONEY("东方财富", "https://quote.eastmoney.com/"),
     TENCENT("腾讯财经", "https://gu.qq.com/"),
-    HENGSHENG_LOCAL("恒生(本机)", "https://quote.eastmoney.com/"),
 }
 
 /**

@@ -14,16 +14,16 @@
 
 ### 方式一：装 Release 的 zip（推荐）
 
-1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载最新版的 `stockview-1.1.0.zip`（**不要解压**）。
+1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载最新版的 `stockview-1.2.0.zip`（**不要解压**）。
 2. 打开 IDEA 设置：`File → Settings…`（Windows 快捷键 `Ctrl+Alt+S`；macOS `⌘,`）。
 
-![File → Settings…](https://cdn.jsdelivr.net/gh/chenguod/stockview@main/docs/images/install-1-file-settings.png)
+![File → Settings…](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.0/docs/images/install-1-file-settings.png)
 
 3. 左侧选 **Plugins**，点右上角齿轮 **⚙** → **Install Plugin from Disk…**。
 
-![Settings → Plugins → ⚙ → Install Plugin from Disk…](https://cdn.jsdelivr.net/gh/chenguod/stockview@main/docs/images/install-2-install-from-disk.png)
+![Settings → Plugins → ⚙ → Install Plugin from Disk…](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.0/docs/images/install-2-install-from-disk.png)
 
-4. 在文件选择框里选中 `stockview-1.1.0.zip` → 点 **Open**。
+4. 在文件选择框里选中 `stockview-1.2.0.zip` → 点 **Open**。
 5. 按提示点 **Restart IDE** 重启；重启后生效。
 
 重启后你会看到：右侧边栏出现 **StockView** 工具窗口，底部状态栏出现行情条，`Tools` 菜单多出 4 个动作（打开 / 添加 / 删除 / 刷新）。
@@ -47,32 +47,18 @@ IDEA → `Settings` → `Plugins` → `Marketplace` 搜 `StockView` → `Install
 | 分时图 | 自绘价格线 + 均价线 + 成交量，昨收为中轴对称 |
 | 设置页 | 工具 → 设置 → StockView：盘中/休市刷新间隔、日K 根数、状态栏模式 |
 
-## 数据源：三个，各司其职
+## 数据源：两个，各司其职
 
 | 源 | 覆盖 | 实时性 | 角色 | 触发方式 |
 |---|---|---|---|---|
 | **东方财富** | A股 / 港股 / 北交所 | A股实时、**港股实时** | 主源，秒级轮询 | 每 1–30 秒 |
 | **腾讯财经** | A股 / 港股 | A股实时，港股延迟 15~25 分钟 | 兜底源 | 东财失败时自动接管 |
-| **恒生（本机连接器）** | **仅沪深 A股** | 实时，且带 `asOf` / `isFinal` / `quality` 标注 | 详情层权威快照 | 点开标的时后台取 |
 
-### 为什么是三源
+### 为什么是两个源
 
 2026-11-26 实测：东财对同一 IP 连续高频请求会**直接断开连接**（`push2` / `push2his` 全系失效，
 本地 6 次探针只有 1 次通）。单数据源的插件会整屏黑掉，所以必须有独立域名的兜底源。
 腾讯在同一个网络环境下始终可用 —— 它就是这条命脉。
-
-### 恒生通道
-
-链路：插件 → `mcode-tools connector call connector__hengsheng_market__*`（子进程）
-→ 本机 MiniMax Code 桌面端（named pipe 鉴权代理）→ 恒生。
-
-实测：单次调用约 **3 秒**（CLI 启动 + 连接器目录请求 + 调用），字段与东财**逐位一致**
-（茅台 1469 / 量 3,240,000 股 / 额 47.48 亿）。因此它**不参与轮询**，只做详情层校准：
-
-- 点开标的 → 公网源秒级出图 → 恒生数据到了再替换（不阻塞任何操作）；
-- 恒生只覆盖沪深 A股，港股仍走东财；
-- 需要 **MiniMax Code 桌面端在运行**，宿主不可用时 2 分钟内自动跳过；
-- 连接器目录请求经常 `ECONNRESET`，调用层做了 3 次退避重试。
 
 ### 搜索链路
 
@@ -80,7 +66,7 @@ IDEA → `Settings` → `Plugins` → `Marketplace` 搜 `StockView` → `Install
 
 1. **快源并行**（东财 + 腾讯，3.5 秒预算）—— 东财被限流时直接跳过，不白等 20 秒；
 2. 没命中就**按代码直查行情库**（`qt.gtimg.cn` / `push2`）—— 搜索索引对新代码会滞后，行情库不会；
-3. 还没命中再用恒生连接器后台兜底。
+3. 都没命中就直接告诉你「没有找到」。
 
 界面会明确区分「搜索中」「找到 N 条」「搜索索引没收录但代码有效」「确实没有这个代码」，
 不会出现"输入了却什么都没出来、也不知道哪里错了"的情况。
@@ -103,14 +89,14 @@ quote.eastmoney.com 时带的 Cookie 粘进设置页，插件请求时就会带�
 3. 切到 **网络（Network）** 面板，点一下 **Fetch/XHR** 筛选。
 4. 按 **F5** 刷新页面，在请求列表里找一条 `push2.eastmoney.com` 的请求（通常叫 `ulist.np/get?ut=…` 或 `trends2/get?…`），点它。
 
-![打开东方财富行情页，F12 → 网络 → 刷新 → 点一条 push2 请求](https://cdn.jsdelivr.net/gh/chenguod/stockview@main/docs/images/cookie-1-open-network.png)
+![打开东方财富行情页，F12 → 网络 → 刷新 → 点一条 push2 请求](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.0/docs/images/cookie-1-open-network.png)
 
 ### 第 2 步：复制 Cookie，粘贴到 StockView 设置页
 
 5. 右侧切到 **标头（Headers）** → 展开 **请求标头（Request Headers）** → 找到 **`Cookie:`** 这一行。**双击整行**复制，然后去掉开头的 `Cookie:` 前缀，只保留值（形如 `qgqp_b_id=2f8c…; ...`）。
 6. 回到 IDEA：`Settings → Tools → StockView` → 找到 **「自定义 Cookie（可选）」** 输入框，粘贴进去 → 点 **Apply**。
 
-![在请求标头里复制 Cookie，粘贴到 StockView 设置页](https://cdn.jsdelivr.net/gh/chenguod/stockview@main/docs/images/cookie-2-copy-cookie.png)
+![在请求标头里复制 Cookie，粘贴到 StockView 设置页](https://cdn.jsdelivr.net/gh/chenguod/stockview@v1.2.0/docs/images/cookie-2-copy-cookie.png)
 
 小提示：
 
@@ -211,10 +197,7 @@ quote.eastmoney.com 时带的 Cookie 粘进设置页，插件请求时就会带�
 - 腾讯行情是 **GBK** 编码，必须按 GBK 解码；
 - 腾讯日K 的 `count` 参数会多给 1 行（含当日），需要 `takeLast`；
 - 腾讯的复权 key 不统一：A股是 `qfqday`，港股返回 `day`，两个都要兜；
-- `mcode-tools` 的 args 文件**必须无 BOM**，且路径用正斜杠，否则报 `Connector arguments must be valid JSON`；
-- 图表有**三条异步取数路径**（公网快路径 / 恒生慢路径 / 恒生校准），
-  各自的令牌必须独立：共用一个 `requestId` 时，慢路径会先把计数器加一，
-  快路径回来发现"令牌不匹配"就把结果丢掉——表现是**点了别的股票，下面的图不切换**。
+- 图表异步取数必须带令牌：切换标的后旧请求回来要丢弃，否则会覆盖新标的的图。
 
 ### 数值口径
 
@@ -237,7 +220,7 @@ quote.eastmoney.com 时带的 Cookie 粘进设置页，插件请求时就会带�
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-17.0.1'
 .\gradlew.bat clean buildPlugin verifyPluginStructure
 
-# 产物：build\dist\stockview-1.1.0.zip
+# 产物：build\dist\stockview-1.2.0.zip
 ```
 
 `verifyPluginStructure` 会解析 `plugin.xml`，逐个核对其中声明的类是否真的存在于产物 jar 里，
@@ -291,7 +274,7 @@ src/main/kotlin/com/bigfish/stockview/
 # 1. 构建
 .\gradlew.bat buildPlugin verifyPluginStructure smokeTest
 
-# 2. 发布（建仓库 → 推 main → 打 v1.1.0 标签 → 建 Release 并挂 zip）
+# 2. 发布（建仓库 → 推 main → 打 v1.2.0 标签 → 建 Release 并挂 zip）
 $env:GH_TOKEN = '<your fine-grained PAT>'
 .\scripts\publish-github.ps1 -GitHubUser <你的用户名> -Token $env:GH_TOKEN
 ```
@@ -302,7 +285,7 @@ Marketplace 上架需要先在 [plugins.jetbrains.com](https://plugins.jetbrains
 ```powershell
 $uri = 'https://plugins.jetbrains.com/plugin/uploadPlugin'
 Invoke-RestMethod -Uri $uri -Method POST -ContentType 'multipart/form-data' `
-  -Form @{ plugin = Get-Item 'build\dist\stockview-1.1.0.zip'; channel = ''; token = '<upload token>' }
+  -Form @{ plugin = Get-Item 'build\dist\stockview-1.2.0.zip'; channel = ''; token = '<upload token>' }
 ```
 
 仓库里还带了一条 GitHub Actions（`.github/workflows/build.yml`）：推送 tag 时自动构建并把 zip

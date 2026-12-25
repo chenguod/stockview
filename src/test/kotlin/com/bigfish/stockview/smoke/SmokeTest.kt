@@ -3,7 +3,6 @@ package com.bigfish.stockview.smoke
 import com.bigfish.stockview.core.Candle
 import com.bigfish.stockview.core.Eastmoney
 import com.bigfish.stockview.core.Format
-import com.bigfish.stockview.core.HengshengLocal
 import com.bigfish.stockview.core.Http
 import com.bigfish.stockview.core.MarketKind
 import com.bigfish.stockview.core.Quote
@@ -95,22 +94,7 @@ fun main() {
     }
 
     println()
-    println("=== 4. 恒生（本机连接器，沪深 A 股）===")
-    runSection("恒生") {
-        val quote = HengshengLocal.quotes(listOf(StockSymbol.parse("600519")!!))["600519.SH"]
-        if (quote == null) {
-            println("  [SKIP] 恒生连接器本轮无返回（连接器目录请求抖动 / 宿主未运行），跳过恒生断言")
-            skipped++
-        } else {
-            printQuote(quote)
-            check("恒生价格 > 0", quote.price > 0)
-            check("恒生来源标记正确", quote.source == QuoteSource.HENGSHENG_LOCAL)
-            check("恒生成交量单位是手", quote.volumeUnit == "手")
-        }
-    }
-
-    println()
-    println("=== 5. 搜索链路（快源 / 代码直查 / 无效代码）===")
+    println("=== 4. 搜索链路（快源 / 代码直查 / 无效代码）===")
     runSection("搜索") {
         val byName = Tencent.search("超声电子", 10)
         check("腾讯中文名搜到超声电子", byName.any { it.symbol.canonical == "000823.SZ" })
@@ -139,7 +123,7 @@ fun main() {
     }
 
     println()
-    println("=== 6. 港股实时兜底（分时接口拼快照）===")
+    println("=== 5. 港股实时兜底（分时接口拼快照）===")
     runSection("港股兜底") {
         val hk = StockSymbol.parse("00700")!!
         val viaTrends = Eastmoney.snapshotViaTrends(hk)
@@ -163,7 +147,7 @@ fun main() {
     }
 
     println()
-    println("=== 7. 跨源交叉验证（同一时刻的价格应当一致）===")
+    println("=== 6. 跨源交叉验证（同一时刻的价格应当一致）===")
     runSection("交叉验证") {
         val symbol = StockSymbol.parse("600519")!!
         val em = Eastmoney.quotes(listOf(symbol))[symbol.canonical]
@@ -434,27 +418,7 @@ fun main() {
     println()
     println("=== 11. 第三方机器兼容性（别人装上能不能用）===")
     runSection("第三方兼容") {
-        // A) 恒生通道：别人机器上没有 mcode-tools，必须静默停用、不能报错或卡住
-        val original = HengshengLocal.cliPath
-        HengshengLocal.cliPath = "C:/definitely/not/exists/mcode-tools.cmd"
-        HengshengLocal.resetCliProbe()
-        val t0 = System.currentTimeMillis()
-        val available = HengshengLocal.isAvailable()
-        val probeMs = System.currentTimeMillis() - t0
-        val aborted = try {
-            HengshengLocal.quotes(listOf(StockSymbol.parse("600519")!!))
-        } catch (e: Exception) {
-            null
-        }
-        println("  恒生不可用时：isAvailable=$available  探测耗时=${probeMs}ms  返回=${aborted?.size ?: "异常"}")
-        check("CLI 不存在时恒生被停用", !available)
-        check("探测是瞬时的（< 500ms，不能卡用户）", probeMs < 500)
-        check("停用后调用返回空而不是抛异常", aborted != null && aborted.isEmpty())
-        // 恢复
-        HengshengLocal.cliPath = original
-        HengshengLocal.resetCliProbe()
-
-        // B) 默认自选股：新装用户要有东西可看
+        // A) 默认自选股：新装用户要有东西可看
         check("默认自选股 >= 4 只", StockSymbol.DEFAULT_WATCHLIST.size >= 4)
         println("  默认自选股: " + StockSymbol.DEFAULT_WATCHLIST.joinToString { it.canonical })
 

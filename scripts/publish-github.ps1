@@ -2,7 +2,7 @@
     [Parameter(Mandatory = $true)] [string] $GitHubUser,
     [Parameter(Mandatory = $true)] [string] $Token,
     [string] $RepoName = 'stockview',
-    [string] $Description = 'IntelliJ IDEA 股票行情插件：A股 / 港股 / 北交所实时行情，秒级刷新，三源容错。',
+    [string] $Description = 'IntelliJ IDEA 股票行情插件：A股 / 港股 / 北交所实时行情，秒级刷新，双源容错。',
     [switch] $NoMarketplace,
     [string] $MarketplaceUploadToken
 )
@@ -13,7 +13,10 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
-$zip = Join-Path $root 'build\dist\stockview-1.0.0.zip'
+$version = ((Select-String -Path (Join-Path $root 'gradle.properties') -Pattern '^pluginVersion\s*=\s*(.+)$').Matches[0].Groups[1].Value).Trim()
+$tag = "v$version"
+$zipName = "stockview-$version.zip"
+$zip = Join-Path $root "build\dist\$zipName"
 if (-not (Test-Path $zip)) { throw "找不到构建产物：$zip（先跑 .\gradlew.bat buildPlugin）" }
 
 $headers = @{
@@ -68,19 +71,19 @@ try {
 Write-Host "== 3/6 打标签并推送 =="
 Push-Location $root
 try {
-    & git tag -f v1.0.0 -m 'StockView v1.0.0'
-    & git push origin v1.0.0 --force
+    & git tag -f $tag -m "StockView $tag"
+    & git push origin $tag --force
     if ($LASTEXITCODE -ne 0) { throw 'git push tag 失败' }
 } finally { Pop-Location }
 
 Write-Host "== 4/6 创建 Release 并挂载插件包 =="
 $releaseBody = @{
-    tag_name         = 'v1.0.0'
-    name             = 'StockView v1.0.0'
+    tag_name         = $tag
+    name             = "StockView $tag"
     body             = @"
-A股 / 港股 / 北交所实时行情插件，秒级刷新，三源自动容错。
+A股 / 港股 / 北交所实时行情插件，秒级刷新，双源自动容错。
 
-**安装**：IDEA → Settings → Plugins → ⚙ → Install Plugin from Disk → 下载 stockview-1.0.0.zip
+**安装**：IDEA → Settings → Plugins → ⚙ → Install Plugin from Disk → 下载 $zipName
 
 **要求**：IntelliJ IDEA 2022.3+（Community / 均可），JDK 17
 "@
@@ -91,7 +94,7 @@ $release = Invoke-Gh 'POST' "https://api.github.com/repos/$GitHubUser/$RepoName/
 $uploadUrl = $release.upload_url -replace '\{.*\}$', ''
 
 Write-Host "   上传 zip 到 Release ..."
-$uploadUri = "$uploadUrl?name=stockview-1.0.0.zip"
+$uploadUri = "$uploadUrl?name=$zipName"
 $uploadParams = @{
     Uri         = $uploadUri
     Headers     = @{ Authorization = "Bearer $Token"; 'User-Agent' = 'StockView-Publisher' }

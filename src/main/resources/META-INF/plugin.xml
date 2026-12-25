@@ -1,10 +1,16 @@
 <idea-plugin>
     <id>com.bigfish.stockview</id>
     <name>StockView</name>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
     <vendor email="chen_gd@suixingpay.com">bigfish</vendor>
 
     <change-notes><![CDATA[
+    <h3>1.2.0</h3>
+    <ul>
+      <li>移除恒生（本机连接器）通道：只保留东方财富 + 腾讯财经两个公网源</li>
+      <li>设置页去掉恒生开关与恒生 CLI 路径</li>
+      <li>搜索去掉恒生兜底，详情页去掉恒生校准慢路径（图表只走公网快路径）</li>
+    </ul>
     <h3>1.1.0</h3>
     <ul>
       <li>自选股排序：上移 / 下移 / 置顶 / 置底，顺序持久化</li>
@@ -18,7 +24,7 @@
       <li>状态栏行情条，不开工具窗口也能看到价格</li>
       <li>搜索添加自选股：代码、中文名、拼音首字母</li>
       <li>自绘日K（蜡烛 + MA5/10/20 + 成交量）与分时（价格线 + 均价线）</li>
-      <li>三源容错：东方财富（主）/ 腾讯（备）/ 恒生本机连接器（详情校准）</li>
+      <li>双源容错：东方财富（主）/ 腾讯（备）</li>
     </ul>
     ]]></change-notes>
 
