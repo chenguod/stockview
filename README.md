@@ -15,15 +15,16 @@
 ### 方式一：装 Release 的 zip（推荐）
 
 1. 打开 [Releases](https://github.com/chenguod/stockview/releases)，下载最新版的 `stockview-1.1.0.zip`（**不要解压**）。
-2. 打开 IDEA 的设置：`File → Settings…`（Windows 快捷键 `Ctrl+Alt+S`；macOS `⌘,`），左侧选 **Plugins**。
-3. 点 Plugins 页右上角的齿轮 **⚙** → **Install Plugin from Disk…**。
+2. 打开 IDEA 设置：`File → Settings…`（Windows 快捷键 `Ctrl+Alt+S`；macOS `⌘,`）。
 
-![IDEA Settings → Plugins → 齿轮 → Install Plugin from Disk](docs/images/install-1-settings-plugins.png)
+![File → Settings…](docs/images/install-1-open-settings.png)
+
+3. 左侧选 **Plugins**，点右上角齿轮 **⚙** → **Install Plugin from Disk…**。
+
+![Settings → Plugins → ⚙ → Install Plugin from Disk…](docs/images/install-2-install-from-disk.png)
 
 4. 在文件选择框里选中 `stockview-1.1.0.zip` → 点 **Open**。
 5. 按提示点 **Restart IDE** 重启；重启后生效。
-
-![选择 zip 并点 Restart IDE](docs/images/install-2-choose-zip.png)
 
 重启后你会看到：右侧边栏出现 **StockView** 工具窗口，底部状态栏出现行情条，`Tools` 菜单多出 4 个动作（打开 / 添加 / 删除 / 刷新）。
 
